@@ -1,0 +1,12 @@
+{
+  "name": "parity-scale-codec-rattle",
+  "version": "0.1.0",
+  "description": "Use parity-scale-codec-rattle, SCALE, the codec of Substrate and Polkadot (the crate parity-scale-codec 3.8.0) with proofs for Rattle: what is written comes back, only the encoding of a value is accepted, and an accepted input is the encoding of the result.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/parity-scale-codec-rattle",
+  "repository": "https://github.com/jiayaoqijia/parity-scale-codec-rattle"
+}

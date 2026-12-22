@@ -1,0 +1,246 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Compact numbers: the width of a large one, what the first byte says, and that the front of some bytes is the
+-- compact form of at most one number.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use eqb, false, ltb, true
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.parity_scale_codec.specs use compact, number, width, width_from
+from Rattle.parity_scale_codec.specs.Lemmas.Numbers use length-number, number-back
+from native.List use drop, drop_left, get_elem?, get_or, length, take, take_left
+from std.Option use some, some-injective
+from native.Nat use pow-add, pow-le-pow_right, pow-succ', pow-zero
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The width of a large number
+
+pub pow-256 : (j : ℕ) → 2 ^ (8 * j) ≡ 256 ^ j
+pow-256 zero = refl
+pow-256 (suc j) =
+    let e : 8 * suc j ≡ 8 * j + 8 = omega in
+    let swap : 256 ^ j * 2 ^ 8 ≡ 256 * 256 ^ j = omega in
+      ap (λ x. 2 ^ x) e ∙ pow-add 2 (8 * j) 8 ∙ ap (λ x. x * 2 ^ 8) (pow-256 j) ∙ swap ∙ sym (pow-succ' 256 j)
+
+pub width-at-least : (f k n : ℕ) → k ≤ width_from f k n
+width-at-least zero k n = omega
+width-at-least (suc f) k n =
+    let rest = width-at-least f (suc k) n in
+      grind (rest)
+
+pub width-at-most : (f k n : ℕ) → width_from f k n ≤ k + f
+width-at-most zero k n = omega
+width-at-most (suc f) k n =
+    let rest = width-at-most f (suc k) n in
+      grind (rest)
+
+pub width-holds : (f k n : ℕ) → n < 256 ^ (k + f) → n < 256 ^ width_from f k n
+width-holds zero k n small = let e : k + 0 ≡ k = omega in subst (λ x. n < 256 ^ x) e small
+width-holds (suc f) k n small =
+    let e : k + suc f ≡ suc k + f = omega in
+    let rest = width-holds f (suc k) n (subst (λ x. n < 256 ^ x) e small) in
+      grind (rest)
+
+pub width-fewest : (f k n : ℕ) → k < width_from f k n → 256 ^ (width_from f k n - 1) ≤ n
+width-fewest zero k n more = absurd (omega more)
+width-fewest (suc f) k n more =
+    elim (ltb n (256 ^ k)) as (λ b. ltb n (256 ^ k) ≡ b → 256 ^ (width_from (suc f) k n - 1) ≤ n) [
+      true ↦ λ t. absurd (grind (more, t))
+    | false ↦ λ t.
+        let next : width_from (suc f) k n ≡ width_from f (suc k) n = grind (t) in
+        let at_least = width-at-least f (suc k) n in
+        let cases : (width_from f (suc k) n ≡ suc k) ⊎ (suc k < width_from f (suc k) n) = omega at_least in
+          elim cases [
+            inl same ↦ let big : 256 ^ k ≤ n = grind (t) in
+              let e : width_from (suc f) k n - 1 ≡ k = omega (next, same) in subst (λ x. 256 ^ x ≤ n) (sym e) big
+          | inr beyond ↦ subst (λ x. 256 ^ (x - 1) ≤ n) (sym next) (width-fewest f (suc k) n beyond)
+          ]
+    ] refl
+
+pub width-is : (f k j n : ℕ) → k ≤ j → j ≤ k + f → n < 256 ^ j → (j ≡ k) ⊎ (256 ^ (j - 1) ≤ n) → width_from f k n ≡ j
+width-is zero k j n low high small least = omega (low, high)
+width-is (suc f) k j n low high small least =
+    elim (ltb n (256 ^ k)) as (λ b. ltb n (256 ^ k) ≡ b → width_from (suc f) k n ≡ j) [
+      true ↦ λ t.
+        let here : width_from (suc f) k n ≡ k = grind (t) in
+          elim least [
+            inl same ↦ here ∙ sym same
+          | inr big ↦
+              let cases : (j ≡ k) ⊎ (suc k ≤ j) = omega low in
+                elim cases [
+                  inl same ↦ here ∙ sym same
+                | inr after ↦
+                    let mono : 256 ^ k ≤ 256 ^ (j - 1) = pow-le-pow_right {n = 256} omega {i = k} {j = j - 1} (omega after) in
+                      absurd (grind (t, mono, big))
+                ]
+          ]
+    | false ↦ λ t.
+        let next : width_from (suc f) k n ≡ width_from f (suc k) n = grind (t) in
+        let cases : (j ≡ k) ⊎ (suc k ≤ j) = omega low in
+          elim cases [
+            inl same ↦ absurd (grind (t, same, small))
+          | inr after ↦
+              let rest : (j ≡ suc k) ⊎ (256 ^ (j - 1) ≤ n) = elim least [ inl same ↦ absurd (omega (same, after)) | inr big ↦ inr big ] in
+                next ∙ width-is f (suc k) j n after (omega high) small rest
+          ]
+    ] refl
+
+pub width-below : (f k j n : ℕ) → k ≤ j → n < 256 ^ j → width_from f k n ≤ j
+width-below zero k j n low small = low
+width-below (suc f) k j n low small =
+    elim (ltb n (256 ^ k)) as (λ b. ltb n (256 ^ k) ≡ b → width_from (suc f) k n ≤ j) [
+      true ↦ λ t. grind (t, low)
+    | false ↦ λ t.
+        let next : width_from (suc f) k n ≡ width_from f (suc k) n = grind (t) in
+        let cases : (j ≡ k) ⊎ (suc k ≤ j) = omega low in
+          elim cases [
+            inl same ↦ absurd (grind (t, same, small))
+          | inr after ↦ subst (λ x. x ≤ j) (sym next) (width-below f (suc k) j n after small)
+          ]
+    ] refl
+
+-- ---- What the first byte says
+
+-- How many bytes a compact number takes, from its first byte
+abbrev pub clen : ℕ → ℕ
+clen p = cond (eqb (p % 4) 0) 1 (cond (eqb (p % 4) 1) 2 (cond (eqb (p % 4) 2) 4 (p / 4 + 5)))
+
+-- The number that a first byte and the bytes after it hold
+abbrev pub value : ℕ → List ℕ → ℕ
+value p r = cond (eqb (p % 4) 3) (of_little_endian (take (p / 4 + 4) r)) (of_little_endian (take (clen p) (p ∷ r)) / 4)
+
+-- Which of the four forms a number takes, as its first byte says
+abbrev pub Form : ℕ → ℕ → Type 0
+Form p m =
+  ((p % 4 ≡ 0) × (m < 2 ^ 6))
+  ⊎ (((p % 4 ≡ 1) × (2 ^ 6 ≤ m) × (m < 2 ^ 14))
+  ⊎ (((p % 4 ≡ 2) × (2 ^ 14 ≤ m) × (m < 2 ^ 30))
+  ⊎ ((p % 4 ≡ 3) × (2 ^ 30 ≤ m) × (p / 4 + 4 ≡ width m))))
+
+-- The first bytes of `k`-byte numbers give the number back, whatever follows them.
+front-back : (k n : ℕ) (x : List ℕ) → n < 256 ^ k → of_little_endian (take k (number k n ++ x)) ≡ n
+front-back k n x small =
+    let front : take k (number k n ++ x) ≡ number k n =
+      subst (λ j. take j (number k n ++ x) ≡ number k n) (length-number k n) (take_left (number k n) x) in
+      ap of_little_endian front ∙ number-back k n small
+
+pub compact-head : (m : ℕ) → m < 2 ^ 128 →
+    (p : ℕ) × (t : List ℕ) × (compact m ≡ p ∷ t) × (p < 256) × (length (compact m) ≡ clen p)
+    × ((x : List ℕ) → value p (t ++ x) ≡ m) × Form p m
+compact-head m big =
+    let cases : (m < 2 ^ 6) ⊎ ((2 ^ 6 ≤ m) × (m < 2 ^ 14)) ⊎ ((2 ^ 14 ≤ m) × (m < 2 ^ 30)) ⊎ (2 ^ 30 ≤ m) = omega in
+      elim cases [
+        inl small ↦
+          let t1 : ltb m (2 ^ 6) ≡ true = grind only (small) in
+          let is : compact m ≡ number 1 (4 * m) = grind (t1) in
+          let p : ℕ = 4 * m % 256 in
+          let at : number 1 (4 * m) ≡ p ∷ [] = refl in
+          let mode : p % 4 ≡ 0 = omega small in
+          let len : length (compact m) ≡ clen p = ap length is ∙ grind (mode) in
+          let back : (x : List ℕ) → value p ([] ++ x) ≡ m = λ x.
+            let n3 : eqb (p % 4) 3 ≡ false = grind (mode) in
+            let c1 : clen p ≡ 1 = grind (mode) in
+            let read = front-back 1 (4 * m) x (omega small) in
+              grind (n3, c1, read, mode) in
+            (p, [], is ∙ at, omega, len, back, inl (mode, small))
+      | inr rest1 ↦ elim rest1 [
+        inl mid ↦
+          let t1 : ltb m (2 ^ 6) ≡ false = grind only (mid) in
+          let t2 : ltb m (2 ^ 14) ≡ true = grind only (mid) in
+          let is : compact m ≡ number 2 (4 * m + 1) = grind (t1, t2) in
+          let p : ℕ = (4 * m + 1) % 256 in
+          let tail : List ℕ = little_endian 1 ((4 * m + 1) / 256) in
+          let at : number 2 (4 * m + 1) ≡ p ∷ tail = refl in
+          let mode : p % 4 ≡ 1 = omega in
+          let len : length (compact m) ≡ clen p = ap length is ∙ length-number 2 (4 * m + 1) ∙ grind (mode) in
+          let back : (x : List ℕ) → value p (tail ++ x) ≡ m = λ x.
+            let n3 : eqb (p % 4) 3 ≡ false = grind (mode) in
+            let c : clen p ≡ 2 = grind (mode) in
+            let read = front-back 2 (4 * m + 1) x (omega mid) in
+            let read2 : of_little_endian (take 2 (p ∷ (tail ++ x))) ≡ 4 * m + 1 = ap (λ l. of_little_endian (take 2 (l ++ x))) (sym at) ∙ read in
+              grind (n3, c, read2) in
+            (p, tail, is ∙ at, omega, len, back, inr (inl (mode, mid.0, mid.1)))
+      | inr rest2 ↦ elim rest2 [
+        inl high ↦
+          let t1 : ltb m (2 ^ 6) ≡ false = grind only (high) in
+          let t2 : ltb m (2 ^ 14) ≡ false = grind only (high) in
+          let t3 : ltb m (2 ^ 30) ≡ true = grind only (high) in
+          let is : compact m ≡ number 4 (4 * m + 2) = grind (t1, t2, t3) in
+          let p : ℕ = (4 * m + 2) % 256 in
+          let tail : List ℕ = little_endian 3 ((4 * m + 2) / 256) in
+          let at : number 4 (4 * m + 2) ≡ p ∷ tail = refl in
+          let mode : p % 4 ≡ 2 = omega in
+          let len : length (compact m) ≡ clen p = ap length is ∙ length-number 4 (4 * m + 2) ∙ grind (mode) in
+          let back : (x : List ℕ) → value p (tail ++ x) ≡ m = λ x.
+            let n3 : eqb (p % 4) 3 ≡ false = grind (mode) in
+            let c : clen p ≡ 4 = grind (mode) in
+            let read = front-back 4 (4 * m + 2) x (omega high) in
+            let read2 : of_little_endian (take 4 (p ∷ (tail ++ x))) ≡ 4 * m + 2 = ap (λ l. of_little_endian (take 4 (l ++ x))) (sym at) ∙ read in
+              grind (n3, c, read2) in
+            (p, tail, is ∙ at, omega, len, back, inr (inr (inl (mode, high.0, high.1))))
+      | inr large ↦
+          let t1 : ltb m (2 ^ 6) ≡ false = grind only (large) in
+          let t2 : ltb m (2 ^ 14) ≡ false = grind only (large) in
+          let t3 : ltb m (2 ^ 30) ≡ false = grind only (large) in
+          let w : ℕ = width m in
+          let low : 4 ≤ w = width-at-least 12 4 m in
+          let top : w ≤ 16 = width-at-most 12 4 m in
+          let fit : m < 256 ^ w = width-holds 12 4 m (omega big) in
+          let p : ℕ = 4 * (w - 4) + 3 in
+          let is : compact m ≡ p ∷ number w m = grind (t1, t2, t3) in
+          let mode : p % 4 ≡ 3 = omega in
+          let bytes : p / 4 + 4 ≡ w = omega low in
+          let len : length (compact m) ≡ clen p =
+            ap length is ∙ ap suc (length-number w m) ∙ sym (grind (mode, bytes)) in
+          let back : (x : List ℕ) → value p (number w m ++ x) ≡ m = λ x.
+            let y3 : eqb (p % 4) 3 ≡ true = grind (mode) in
+            let read = front-back w m x fit in
+            let read2 : of_little_endian (take (p / 4 + 4) (number w m ++ x)) ≡ m =
+              ap (λ k. of_little_endian (take k (number w m ++ x))) bytes ∙ read in
+              grind (y3, read2) in
+            (p, number w m, is, omega top, len, back, inr (inr (inr (mode, large, bytes))))
+      ] ]
+      ]
+
+-- The front of some bytes is the compact form of at most one number.
+pub compact-same : (a b : ℕ) (x y : List ℕ) → a < 2 ^ 128 → b < 2 ^ 128 → compact a ++ x ≡ compact b ++ y →
+    (a ≡ b) × (x ≡ y)
+compact-same a b x y small_a small_b same =
+    let ha = compact-head a small_a in
+    let hb = compact-head b small_b in
+    let whole : ha.0 ∷ (ha.1 ++ x) ≡ hb.0 ∷ (hb.1 ++ y) =
+      ap (λ l. l ++ x) (sym ha.2) ∙ same ∙ ap (λ l. l ++ y) hb.2 in
+    let first : ha.0 ≡ hb.0 = ap (λ l. get_or l 0 0) whole in
+    let rest : ha.1 ++ x ≡ hb.1 ++ y = ap (drop 1) whole in
+    let number_same : a ≡ b = sym (ha.5 x) ∙ ap (λ p. value p (ha.1 ++ x)) first ∙ ap (value hb.0) rest ∙ hb.5 y in
+    let len : length (compact a) ≡ length (compact b) = ha.4 ∙ ap clen first ∙ sym hb.4 in
+    let after : x ≡ y =
+      sym (drop_left (compact a) x) ∙ ap (drop (length (compact a))) same ∙ ap (λ k. drop k (compact b ++ y)) len
+        ∙ drop_left (compact b) y in
+      (number_same, after)
+
+-- Where the writer stops: the number fits.
+pub width-stop : (f k n : ℕ) → n < 256 ^ k → width_from f k n ≡ k
+width-stop zero k n small = refl
+width-stop (suc f) k n small = let t : ltb n (256 ^ k) ≡ true = grind only (small) in grind (t)
+
+-- A large number with its fewest bytes, `k` of them, after the byte that says so
+pub compact-large : (p k v : ℕ) → p % 4 ≡ 3 → k ≡ p / 4 + 4 → k ≤ 16 → v < 256 ^ k → 2 ^ 30 ≤ v →
+    (k ≡ 4) ⊎ (256 ^ (k - 1) ≤ v) → compact v ≡ p ∷ number k v
+compact-large p k v mode bytes top small big least =
+    let t1 : ltb v (2 ^ 6) ≡ false = grind only (big) in
+    let t2 : ltb v (2 ^ 14) ≡ false = grind only (big) in
+    let t3 : ltb v (2 ^ 30) ≡ false = grind only (big) in
+    let w : width v ≡ k = width-is 12 4 k v (omega bytes) (omega top) small least in
+    let pre : 4 * (width v - 4) + 3 ≡ p = omega (w, mode, bytes) in
+    let is : compact v ≡ (4 * (width v - 4) + 3) ∷ number (width v) v = grind (t1, t2, t3) in
+      is ∙ ap₂ (λ a b. a ∷ number b v) pre w
+
+-- The first item of a list that has one
+pub head-split : (xs : List ℕ) (e : ℕ) → get_elem? xs 0 ≡ some e → xs ≡ e ∷ drop 1 xs
+head-split [] e found = absurd (grind_qf only (found))
+head-split (x ∷ xs) e found = let same : x ≡ e = cc (found) in ap (λ y. y ∷ xs) same

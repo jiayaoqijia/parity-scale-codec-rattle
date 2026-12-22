@@ -1,0 +1,22 @@
+// Copyright 2026 The parity-scale-codec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! SCALE, the codec of Substrate and Polkadot, with the interface of the Rust crate `parity-scale-codec`
+//!
+//! `specs/Encoding.antt` defines the bytes of each type. A written value is exactly its encoding, a decoded value is
+//! the one whose encoding the input begins with, no other value has an encoding that the input begins with, and an
+//! input that is refused begins with the encoding of no value. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod compact;
+mod decode;
+mod encode;
+mod error;
+mod reading;
+
+pub use compact::Compact;
+pub use decode::{Decode, DecodeAll};
+pub use encode::Encode;
+pub use error::Error;

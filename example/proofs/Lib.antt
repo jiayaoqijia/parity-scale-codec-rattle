@@ -1,0 +1,28 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use Err, Ok, ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.parity_scale_codec.specs use All, Countable
+from Rattle.parity_scale_codec.specs.Lemmas.Items use all-at
+from Rattle.example.crate.needs use there_and_back-returns-goal
+from native.List use elements, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ◌<◌, ◌^◌
+
+pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc)
+
+pub there_and_back-returns {𝓁} : there_and_back-returns-goal {𝓁}
+there_and_back-returns known =
+    let f = known.ranges.numbers-facts in
+    let numbers = known.args.numbers.now in
+    let fits : Countable numbers × All (λ it. it < 256 ^ 8) numbers =
+      (omega (known.requires), all-at (λ it. it < 256 ^ 8) numbers (λ index it found. omega (f.1 index it found))) in
+    let same = known.deref-input.ensures.value ∙ known.encode-bytes.ensures.value in
+    elim known.decode_all.result as (λ r. known.decode_all.result ≡ r → known.decode_all.result ≡ Ok numbers) [
+        Ok it ↦ λ e. e ∙ ap Ok (known.decode_all.ensures.only it e numbers fits same)
+      | Err error ↦ λ e. absurd (known.decode_all.ensures.missing error e numbers fits same)
+    ] refl

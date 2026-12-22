@@ -1,0 +1,62 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A number's bytes, the lowest first: how many there are, and that they give the number back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.parity_scale_codec.specs use AreBytes, number
+from native.List use drop, get_elem?, length, take, take_left, drop_left, length-take
+from native.Nat use pow-succ', pow-zero
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub length-number : (k n : ℕ) → length (number k n) ≡ k
+length-number zero _ = refl
+length-number (suc k) n = ap suc (length-number k (n / 256))
+
+pub number-back : (k n : ℕ) → n < 256 ^ k → of_little_endian (number k n) ≡ n
+number-back zero n small = omega (pow-zero 256, small)
+number-back (suc k) n small =
+    let below : n / 256 < 256 ^ k = omega (pow-succ' 256 k, small) in
+    let back = number-back k (n / 256) below in
+    omega (back)
+
+pub bytes-tail : (b : ℕ) (xs : List ℕ) → AreBytes (b ∷ xs) → AreBytes xs
+bytes-tail b xs each i c found = each (suc i) c found
+
+pub bytes-head : (b : ℕ) (xs : List ℕ) → AreBytes (b ∷ xs) → b < 256
+bytes-head b xs each = each 0 b refl
+
+pub bytes-take : (n : ℕ) (xs : List ℕ) → AreBytes xs → AreBytes (take n xs)
+bytes-take n xs each i c found =
+    let inside : i < n = omega (at_bound (take n xs) i found, length-take n xs) in
+    each i c (sym (at_take xs n i inside) ∙ found)
+
+pub number-of : (xs : List ℕ) → AreBytes xs → number (length xs) (of_little_endian xs) ≡ xs
+number-of [] _ = refl
+number-of (b ∷ xs) each =
+    let small = bytes-head b xs each in
+    let low : (b + 256 * of_little_endian xs) % 256 ≡ b = omega (small) in
+    let high : (b + 256 * of_little_endian xs) / 256 ≡ of_little_endian xs = omega (small) in
+    let rest = number-of xs (bytes-tail b xs each) in
+    rw (low, high, rest) refl
+
+pub of-below : (xs : List ℕ) → AreBytes xs → of_little_endian xs < 256 ^ length xs
+of-below [] _ = omega (pow-zero 256)
+of-below (b ∷ xs) each =
+    let small = bytes-head b xs each in
+    let rest = of-below xs (bytes-tail b xs each) in
+    omega (pow-succ' 256 (length xs), small, rest)
+
+-- The front of some bytes is the encoding of at most one number.
+pub number-front : (k m : ℕ) (rest input : List ℕ) → m < 256 ^ k → input ≡ number k m ++ rest →
+    (of_little_endian (take k input) ≡ m) × (drop k input ≡ rest)
+number-front k m rest input small same =
+    let front : take k input ≡ number k m =
+      ap (take k) same ∙ subst (λ j. take j (number k m ++ rest) ≡ number k m) (length-number k m) (take_left (number k m) rest) in
+    let back : drop k input ≡ rest =
+      ap (drop k) same ∙ subst (λ j. drop j (number k m ++ rest) ≡ rest) (length-number k m) (drop_left (number k m) rest) in
+    (ap of_little_endian front ∙ number-back k m small, back)

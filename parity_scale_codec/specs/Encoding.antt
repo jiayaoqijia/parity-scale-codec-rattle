@@ -1,0 +1,69 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- SCALE, the Simple Concatenated Aggregate Little-Endian codec of Substrate and Polkadot, as
+-- https://docs.polkadot.com/polkadot-protocol/basics/data-encoding/ gives it. Every value is written as the values it
+-- is made of, one after the other, with nothing between them. A number takes all the bytes of its type, the lowest
+-- first. A collection starts with its length as a compact number. A choice, such as an `Option`, starts with one byte
+-- that says which it is.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ltb
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A number of `size` bytes, the lowest first. A signed number is written as the unsigned one with the same bits.
+abbrev pub number : (size n : ℕ) → List ℕ
+number size n = little_endian size n
+
+-- `false` is 0, and `true` is 1.
+abbrev pub boolean : Bool → List ℕ
+boolean b = [ cond b 1 0 ]
+
+-- ---- Compact numbers
+
+-- The fewest bytes from `k` on that hold `n`, trying `fuel` more after `k`
+abbrev pub width_from : (fuel k n : ℕ) → ℕ
+width_from zero k n = k
+width_from (suc fuel) k n = cond (ltb n (256 ^ k)) k (width_from fuel (suc k) n)
+
+-- The bytes of a large compact number: at least 4, at most 16
+abbrev pub width : ℕ → ℕ
+width n = width_from 12 4 n
+
+-- A number below 2^6 takes one byte, below 2^14 two and below 2^30 four, with the number shifted up by two bits and
+-- the mode, 0, 1 or 2, in the low two bits. A larger one takes one byte that says how many follow, less 4, shifted up
+-- by two bits with the mode 3, and then the fewest bytes that hold it.
+abbrev pub compact : ℕ → List ℕ
+compact n =
+  cond (ltb n (2 ^ 6)) (number 1 (4 * n))
+    (cond (ltb n (2 ^ 14)) (number 2 (4 * n + 1))
+      (cond (ltb n (2 ^ 30)) (number 4 (4 * n + 2))
+        ((4 * (width n - 4) + 3) ∷ number (width n) n)))
+
+-- ---- Values made of others
+
+-- The encodings of the items, one after the other. A fixed array is written like this, with no length.
+abbrev pub all_of : {A : Type 0} (encoding : A → List ℕ) → List A → List ℕ
+all_of encoding [] = []
+all_of encoding (item ∷ items) = encoding item ++ all_of encoding items
+
+-- A `Vec` or a slice: its length and then its items
+abbrev pub sequence : {A : Type 0} (encoding : A → List ℕ) → List A → List ℕ
+sequence encoding items = compact (length items) ++ all_of encoding items
+
+-- A `String`: the length of its UTF-8 bytes and then the bytes
+abbrev pub string : List ℕ → List ℕ
+string bytes = compact (length bytes) ++ bytes
+
+-- `None` is 0, and `Some` is 1 and then the value.
+abbrev pub option : {A : Type 0} (encoding : A → List ℕ) → Option A → List ℕ
+option encoding None = [ 0 ]
+option encoding (Some it) = 1 ∷ encoding it
+
+-- `Ok` is 0 and then the value, and `Err` is 1 and then the error.
+abbrev pub result : {A B : Type 0} (ok : A → List ℕ) (err : B → List ℕ) → Result A B → List ℕ
+result ok err (Ok it) = 0 ∷ ok it
+result ok err (Err it) = 1 ∷ err it

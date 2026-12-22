@@ -1,0 +1,204 @@
+// Copyright 2026 The parity-scale-codec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Which types can be written, and how
+
+use crate::compact::put_compact;
+
+ghost { from Rattle.parity_scale_codec.specs use all_of };
+ghost { from Rattle.core.specs.Numbers.Int use unsigned };
+ghost { from native.List use length };
+
+/// A type whose values SCALE can write. The crate's trait writes to any `Output`. This one writes to a `Vec<u8>`.
+pub trait Encode {
+    /// The bytes of a value
+    ghost encoding: { Self → List ℕ };
+
+    /// Writes the value after what is in `dest`.
+    fn encode_to(&self, dest: &mut Vec<u8>)
+        ensures { dest.new ≡ dest.old ++ encoding self.now };
+
+    /// The encoding of the value
+    final fn encode(&self) -> Vec<u8>
+        ensures { result ≡ Self-Encode.encoding self.now }
+    {
+        let mut out: Vec<u8> = Vec::new();
+        self.encode_to(&mut out);
+        out
+    }
+
+    /// The length of its encoding
+    final fn encoded_size(&self) -> usize
+        ensures { result ≡ length (Self-Encode.encoding self.now) }
+    {
+        let out = self.encode();
+        out.len()
+    }
+}
+
+macro_rules! numbers {
+    ($($type:ident $size:literal)*) => { $(
+        impl Encode for $type {
+            ghost encoding = { specs.number $size };
+
+            #[inline]
+            fn encode_to(&self, dest: &mut Vec<u8>) {
+                dest.extend_from_slice(&self.to_le_bytes());
+            }
+        }
+    )* };
+}
+
+numbers! { u16 2 u32 4 u64 8 u128 16 }
+
+macro_rules! signed {
+    ($($type:ident $size:literal $bits:literal)*) => { $(
+        /// The unsigned number with the same bits
+        impl Encode for $type {
+            ghost encoding = { λ it. specs.number $size (unsigned $bits it) };
+
+            #[inline]
+            fn encode_to(&self, dest: &mut Vec<u8>) {
+                dest.extend_from_slice(&self.to_le_bytes());
+            }
+        }
+    )* };
+}
+
+signed! { i8 1 8 i16 2 16 i32 4 32 i64 8 64 i128 16 128 }
+
+impl Encode for u8 {
+    ghost encoding = { specs.number 1 };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        dest.push(*self);
+    }
+}
+
+impl Encode for bool {
+    ghost encoding = { specs.boolean };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        dest.push(if *self { 1 } else { 0 });
+    }
+}
+
+/// Nothing
+impl Encode for () {
+    ghost encoding = { λ _. [] };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        let _ = dest;
+    }
+}
+
+/// The items, one after the other
+fn put_items<T: Encode>(items: &[T], dest: &mut Vec<u8>)
+    ensures { dest.new ≡ dest.old ++ all_of T-Encode.encoding items.now }
+{
+    for item in items {
+        item.encode_to(dest);
+    }
+}
+
+/// Its length as a compact number, and then its items. The crate panics for 2^32 items or more; this writes their
+/// count all the same, and `Decode` refuses it.
+impl<T: Encode> Encode for Vec<T> {
+    ghost encoding = { specs.sequence T-Encode.encoding };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        put_compact(dest, self.len() as u128);
+        put_items(self.as_slice(), dest);
+    }
+}
+
+/// Its length, and then its bytes
+impl Encode for String {
+    ghost encoding = { specs.string };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        let bytes = self.as_bytes();
+        put_compact(dest, bytes.len() as u128);
+        dest.extend_from_slice(bytes);
+    }
+}
+
+/// Its bytes, with no length
+impl<const N: usize> Encode for [u8; N] {
+    ghost encoding = { λ it. it };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        dest.extend_from_slice(self);
+    }
+}
+
+impl<T: Encode> Encode for Option<T> {
+    ghost encoding = { specs.option T-Encode.encoding };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        match self {
+            None => dest.push(0),
+            Some(value) => {
+                dest.push(1);
+                value.encode_to(dest);
+            }
+        }
+    }
+}
+
+impl<T: Encode, E: Encode> Encode for core::result::Result<T, E> {
+    ghost encoding = { specs.result T-Encode.encoding E-Encode.encoding };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        match self {
+            Ok(value) => {
+                dest.push(0);
+                value.encode_to(dest);
+            }
+            Err(error) => {
+                dest.push(1);
+                error.encode_to(dest);
+            }
+        }
+    }
+}
+
+/// The first value and then the second
+impl<A: Encode, B: Encode> Encode for (A, B) {
+    ghost encoding = { λ it. A-Encode.encoding it.0 ++ B-Encode.encoding it.1 };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        self.0.encode_to(dest);
+        self.1.encode_to(dest);
+    }
+}
+
+/// The three values, one after the other
+impl<A: Encode, B: Encode, C: Encode> Encode for (A, B, C) {
+    ghost encoding = { λ it. A-Encode.encoding it.0 ++ B-Encode.encoding it.1 ++ C-Encode.encoding it.2 };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        self.0.encode_to(dest);
+        self.1.encode_to(dest);
+        self.2.encode_to(dest);
+    }
+}
+
+impl<T: Encode> Encode for Box<T> {
+    ghost encoding = { T-Encode.encoding };
+
+    #[inline]
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        T::encode_to(self, dest)
+    }
+}

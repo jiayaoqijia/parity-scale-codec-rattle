@@ -1,0 +1,166 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading a number from the front of the input
+
+from RattleGenerated.Prelude use ThisTarget
+mod Reading ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.parity_scale_codec.specs use number
+from Rattle.parity_scale_codec.specs.Lemmas.Numbers use bytes-take, number-front, number-of, of-below
+from Rattle.parity_scale_codec.specs.Lemmas.Compact use compact-large, head-split, pow-256
+from Rattle.parity_scale_codec.specs use compact
+from std.Logic use inl, inr, ◌⊎◌
+from native.Nat use div-eq_of_lt
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take, drop_next
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+use Rattle.parity_scale_codec.crate.needs as needs
+from native.List use drop, drop_left, length, length-take_of_le, take, take-append-drop, take_left
+from native.Nat use pow-le-pow_right, pow-succ'
+from std.List use List, ◌++◌, ◌∷◌
+from std.Option use some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub reading-take_number-overflow_mul-n {𝓁} : needs.reading-take_number-overflow_mul-n-goal {𝓁}
+reading-take_number-overflow_mul-n known =
+    let inv = known.loop-i.invariant in
+    let mono : 256 ^ (known.args.size - known.loop-i.i) ≤ 256 ^ 15 =
+      pow-le-pow_right {n = 256} omega {i = known.args.size - known.loop-i.i} {j = 15}
+        (omega (inv.0, inv.2, known.loop-i-test.is)) in
+    omega (inv.4, mono)
+
+pub reading-take_number-overflow_add-n {𝓁} : needs.reading-take_number-overflow_add-n-goal {𝓁}
+reading-take_number-overflow_add-n known =
+    let inv = known.loop-i.invariant in
+    let mono : 256 ^ (known.args.size - known.loop-i.i) ≤ 256 ^ 15 =
+      pow-le-pow_right {n = 256} omega {i = known.args.size - known.loop-i.i} {j = 15}
+        (omega (inv.0, inv.2, known.loop-i-test.is)) in
+    omega (inv.4, mono, known.ranges-input.value)
+
+pub reading-take_number-loop-i-preserved {𝓁} : needs.reading-take_number-loop-i-preserved-goal {𝓁}
+reading-take_number-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let input = known.args.buf.old.now in
+    let size = known.args.size in
+    let i = known.loop-i.i in
+    let j = known.i.result in
+    let b = known.element-input.value in
+    let T = take size input in
+    let inside : j < size = omega (inv.0, known.i.is, known.loop-i-test.is) in
+    let found = at_take input size j inside ∙ known.element-input.is in
+    let next : j + 1 ≡ i = omega (known.i.is, known.loop-i-test.is) in
+    let step : drop j T ≡ b ∷ drop i T = drop_next T j found ∙ ap (λ k. b ∷ drop k T) next in
+    let value : of_little_endian (drop j T) ≡ b + 256 * of_little_endian (drop i T) = ap of_little_endian step in
+    let more : size - j ≡ ℕ.suc (size - i) = omega (inv.0, known.i.is, known.loop-i-test.is) in
+    let power : 256 ^ (size - j) ≡ 256 * 256 ^ (size - i) = ap (λ k. 256 ^ k) more ∙ pow-succ' 256 (size - i) in
+    ( omega (inv.0, known.i.is)
+    , inv.1
+    , inv.2
+    , grind only (known.n.is, value, inv.3)
+    , omega (known.n.is, power, inv.4, known.ranges-input.value) )
+
+-- After the loop, all `size` bytes have been read.
+whole : (size i n : ℕ) (input : List ℕ) → i ≡ 0 → n ≡ of_little_endian (drop i (take size input)) →
+    n ≡ of_little_endian (take size input)
+whole size i n input zero same = same ∙ ap (λ k. of_little_endian (drop k (take size input))) zero
+
+pub reading-take_number-returns-clause-found {𝓁} : needs.reading-take_number-returns-clause-found-goal {𝓁}
+reading-take_number-returns-clause-found known n is =
+    let inv = known.loop-i.invariant in
+    let input = known.args.buf.old.now in
+    let size = known.args.size in
+    let T = take size input in
+    let eq : known.loop-i.n ≡ n = grind_qf only (is) in
+    let read = whole size known.loop-i.i known.loop-i.n input (omega (known.loop-i-test.is)) inv.3 in
+    let bytes = bytes-take size input known.ranges.buf-items in
+    let len : length T ≡ size = length-take_of_le size input inv.1 in
+    let back : number size (of_little_endian T) ≡ T = subst (λ k. number k (of_little_endian T) ≡ T) len (number-of T bytes) in
+    let below : of_little_endian T < 256 ^ size = subst (λ k. of_little_endian T < 256 ^ k) len (of-below T bytes) in
+    let rest : known.args.buf.new.now ≡ drop size input = ap (λ it. it.now) known.end-buf ∙ known.index-buf.ensures.value in
+    let value : of_little_endian T ≡ n = sym read ∙ eq in
+    ( sym (take-append-drop size input)
+      ∙ ap₂ (λ a c. a ++ c) (sym back ∙ ap (number size) value) (sym rest)
+    , subst (λ k. k < 256 ^ size) value below )
+
+pub reading-take_number-returns-clause-only {𝓁} : needs.reading-take_number-returns-clause-only-goal {𝓁}
+reading-take_number-returns-clause-only known n is m rest small same =
+    let inv = known.loop-i.invariant in
+    let input = known.args.buf.old.now in
+    let size = known.args.size in
+    let eq : known.loop-i.n ≡ n = grind_qf only (is) in
+    let read = whole size known.loop-i.i known.loop-i.n input (omega (known.loop-i-test.is)) inv.3 in
+    let front = number-front size m rest input small same in
+    let after : known.args.buf.new.now ≡ drop size input = ap (λ it. it.now) known.end-buf ∙ known.index-buf.ensures.value in
+    (sym eq ∙ read ∙ front.0, after ∙ front.1)
+
+pub reading-take_bytes-returns-clause-found {𝓁} : needs.reading-take_bytes-returns-clause-found-goal {𝓁}
+reading-take_bytes-returns-clause-found known it is =
+    let input = known.args.buf.old.now in
+    let size = known.args.size in
+    let parts = known.split_at-front.result in
+    let eq : parts.0 ≡ it = grind_qf only (is) in
+    let front : it.now ≡ take size input = ap (λ x. x.now) (sym eq) ∙ known.split_at-front.ensures.front in
+    let rest : known.args.buf.new.now ≡ drop size input = ap (λ x. x.now) known.end-buf ∙ known.split_at-front.ensures.rest in
+    ( sym (take-append-drop size input) ∙ ap₂ (λ a c. a ++ c) (sym front) (sym rest)
+    , ap length front ∙ length-take_of_le size input (omega (known.if-len-size.is, known.len.ensures.value)) )
+
+pub reading-take_bytes-returns-clause-only {𝓁} : needs.reading-take_bytes-returns-clause-only-goal {𝓁}
+reading-take_bytes-returns-clause-only known it is bytes rest len same =
+    let input = known.args.buf.old.now in
+    let size = known.args.size in
+    let parts = known.split_at-front.result in
+    let eq : parts.0 ≡ it = grind_qf only (is) in
+    let front : it.now ≡ take size input = ap (λ x. x.now) (sym eq) ∙ known.split_at-front.ensures.front in
+    let after : known.args.buf.new.now ≡ drop size input = ap (λ x. x.now) known.end-buf ∙ known.split_at-front.ensures.rest in
+    ( front ∙ ap (take size) same ∙ subst (λ k. take k (bytes ++ rest) ≡ bytes) len (take_left bytes rest)
+    , after ∙ ap (drop size) same ∙ subst (λ k. drop k (bytes ++ rest) ≡ rest) len (drop_left bytes rest) )
+
+-- ---- `take_compact`
+
+pub reading-take_compact-returns-clause-found {𝓁} : needs.reading-take_compact-returns-clause-found-goal {𝓁}
+reading-take_compact-returns-clause-found known n is =
+    let v = known.in-Some-take_number-2.field-0 in
+    let k = known.k.result in
+    let p = known.p.result in
+    let size = known.args.size in
+    let input = known.args.buf.old.now in
+    let eq : v ≡ n = grind_qf only (is) in
+    let got = known.take_number-2.ensures.found v known.in-Some-take_number-2.is in
+    let first : input ≡ p ∷ drop 1 input =
+      head-split input p (known.element-input.is ∙ ap some (sym known.p.is)) in
+    let rest : known.index-rest.result.now ≡ drop 1 input = known.index-rest.ensures.value in
+    let top : size ≤ 16 = omega (known.requires) in
+    let low : 4 ≤ k = omega (known.k.is) in
+    let mode : p % 4 ≡ 3 = omega (known.mode.is, known.if-mode-eq0.is, known.if-mode-eq1.is, known.if-mode-eq2.is) in
+    let fewest : (k ≡ 4) ⊎ (256 ^ (k - 1) ≤ v) =
+      elim known.if-k-eq4.branch [
+        inl way ↦ inl way.if-k-eq4.is
+      | inr way ↦
+          let cases : (v < 2 ^ (8 * (k - 1))) ⊎ (2 ^ (8 * (k - 1)) ≤ v) = omega in
+            elim cases [
+              inl few ↦ absurd (way.if-v-eq0.is (div-eq_of_lt few))
+            | inr many ↦ inr (subst (λ x. x ≤ v) (pow-256 (k - 1)) many)
+            ]
+      ] in
+    let big : 2 ^ 30 ≤ v =
+      elim known.if-k-eq4.branch [
+        inl way ↦ omega (way.if-v-lt1073741824.is)
+      | inr way ↦
+          elim fewest [
+            inl four ↦ absurd (way.if-k-eq4.is four)
+          | inr least ↦
+              let mono : 256 ^ 4 ≤ 256 ^ (k - 1) = pow-le-pow_right {n = 256} omega {i = 4} {j = k - 1} (omega (low, way.if-k-eq4.is)) in
+              let four : 256 ^ 4 ≡ 4294967296 = refl in
+                omega (mono, four, least)
+          ]
+      ] in
+    let form : compact v ≡ p ∷ number k v =
+      compact-large p k v mode known.k.is (omega (top, known.if-k-size.is)) got.1 big fewest in
+    let after : known.args.buf.new.now ≡ known.borrow-take_number-2.new.now = ap (λ it. it.now) known.end-buf in
+    let whole : input ≡ compact v ++ known.args.buf.new.now =
+      first ∙ ap (λ l. p ∷ l) (sym rest ∙ got.0) ∙ ap (λ l. p ∷ (number k v ++ l)) (sym after)
+        ∙ ap (λ l. l ++ known.args.buf.new.now) (sym form) in
+    let wider : 256 ^ k ≤ 256 ^ size = pow-le-pow_right {n = 256} omega {i = k} {j = size} known.if-k-size.is in
+    ( subst (λ x. input ≡ compact x ++ known.args.buf.new.now) eq whole
+    , subst (λ x. x < 256 ^ size) eq (omega (got.1, wider)) )

@@ -1,0 +1,99 @@
+// Copyright 2026 The parity-scale-codec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writes a transfer as SCALE and reads it back. The two traits are written by hand, as `#[derive]` would write them in
+//! Rust, and their contracts are proved from those of the fields.
+
+#![targets("x86_64-linux")]
+
+use parity_scale_codec::{Compact, Decode, DecodeAll, Encode, Error};
+
+/// A payment to an account, with a note. The amount is compact, as balances are in Substrate's calls.
+#[derive(Drop)]
+pub struct Transfer {
+    to: [u8; 32],
+    amount: Compact<u128>,
+    memo: Option<String>,
+}
+
+impl Encode for Transfer {
+    ghost encoding = { specs.encoding };
+
+    fn encode_to(&self, dest: &mut Vec<u8>) {
+        self.to.encode_to(dest);
+        self.amount.encode_to(dest);
+        self.memo.encode_to(dest);
+    }
+}
+
+impl Decode for Transfer {
+    ghost fits = { specs.Fits };
+
+    fn decode(input: &mut &[u8]) -> Result<Transfer, Error> {
+        let to = <[u8; 32]>::decode(input)?;
+        let amount = Compact::<u128>::decode(input)?;
+        let memo = Option::<String>::decode(input)?;
+        Ok(Transfer { to, amount, memo })
+    }
+
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl DecodeAll for Transfer {}
+
+/// Numbers that go through SCALE come back as they were.
+#[total]
+pub fn there_and_back(numbers: &Vec<u64>) -> Result<Vec<u64>, Error>
+    requires { length numbers.now < 2 ^ 32 }
+    ensures { result ≡ Ok numbers.now }
+{
+    let bytes = numbers.encode();
+    let mut input: &[u8] = &bytes;
+    Vec::<u64>::decode_all(&mut input)
+}
+
+#[unconfined]
+fn show(what: &str, bytes: &[u8]) {
+    print!("{}: ", what);
+    for byte in bytes {
+        print!("{:02x}", byte);
+    }
+    println!();
+}
+
+#[unconfined]
+fn main() {
+    show("vec![1u32, 2, 3]", &vec![1u32, 2, 3].encode());
+    show("\"hello\"", &String::from("hello").encode());
+    show("Compact(1_000_000_000_000u64)", &Compact(1_000_000_000_000u64).encode());
+
+    let transfer = Transfer {
+        to: [9; 32],
+        amount: Compact(1_500_000_000_000),
+        memo: Some(String::from("rent")),
+    };
+    let bytes = transfer.encode();
+    show("a transfer", &bytes);
+    let mut input: &[u8] = &bytes;
+    match Transfer::decode_all(&mut input) {
+        Ok(same) => println!("read back: amount {}, memo {:?}", same.amount.0, same.memo),
+        Err(error) => println!("refused: {}", error),
+    }
+
+    // A compact number must take the fewest bytes: 1 written with two is refused.
+    let mut input: &[u8] = &[5, 0];
+    match Compact::<u32>::decode_all(&mut input) {
+        Ok(number) => println!("accepted: {}", number.0),
+        Err(error) => println!("refused: {}", error),
+    }
+    // A cut-off `Option` says where it failed.
+    let mut input: &[u8] = &[1, 7];
+    match Option::<u32>::decode_all(&mut input) {
+        Ok(value) => println!("accepted: {:?}", value),
+        Err(error) => println!("refused: {}", error),
+    }
+    let numbers = vec![0, 127, 128, u64::MAX];
+    assert!(there_and_back(&numbers) == Ok(numbers.clone()));
+}

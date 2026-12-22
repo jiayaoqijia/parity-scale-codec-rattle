@@ -1,0 +1,141 @@
+// Copyright 2026 The parity-scale-codec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Takes bytes from the front of the input.
+
+ghost { from Rattle.core.specs.Numbers.Bits use of_little_endian };
+ghost { from native.List use drop, length, take };
+
+/// The first `size` bytes as a number, the lowest first. `buf` moves past them.
+#[inline]
+pub(crate) fn take_number(buf: &mut &[u8], size: usize) -> Option<u128>
+    requires { size ≤ 16 }
+    ensures found {
+        (n : _) → result ≡ Some n → (buf.old.now ≡ specs.number size n ++ buf.new.now) × (n < 256 ^ size)
+    }
+    ensures only {
+        (n : _) → result ≡ Some n → (m : ℕ) (rest : List ℕ) → m < 256 ^ size → buf.old.now ≡ specs.number size m ++ rest
+        → (n ≡ m) × (buf.new.now ≡ rest)
+    }
+    ensures missing { result ≡ None → length buf.old.now < size }
+{
+    let input = *buf;
+    if input.len() < size {
+        return None;
+    }
+    let mut n: u128 = 0;
+    let mut i = size;
+    while i > 0 {
+        i -= 1;
+        n = n * 256 + input[i] as u128;
+    }
+    *buf = &input[size..];
+    Some(n)
+}
+
+/// The first `size` bytes. `buf` moves past them.
+#[inline]
+pub(crate) fn take_bytes<'a>(buf: &mut &'a [u8], size: usize) -> Option<&'a [u8]>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (buf.old.now ≡ it.now ++ buf.new.now) × (length it.now ≡ size)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (bytes rest : List ℕ) → length bytes ≡ size → buf.old.now ≡ bytes ++ rest →
+        (it.now ≡ bytes) × (buf.new.now ≡ rest)
+    }
+    ensures missing { result ≡ None → length buf.old.now < size }
+{
+    let input = *buf;
+    if input.len() < size {
+        return None;
+    }
+    let (front, rest) = input.split_at(size);
+    *buf = rest;
+    Some(front)
+}
+
+/// Why a compact number can't be read
+#[derive(Clone, Copy, Drop)]
+pub(crate) enum Fault {
+    /// The input ends before the number does.
+    Short,
+    /// The number isn't written with the fewest bytes, or is too large for the type.
+    Range,
+    /// The first byte says that more bytes follow than the type can have.
+    Prefix,
+}
+
+/// A compact number of a type of `size` bytes, at the front of the input. `buf` moves past it. Which fault an input
+/// that holds none gets follows the crate.
+pub(crate) fn take_compact(buf: &mut &[u8], size: usize) -> core::result::Result<u128, Fault>
+    requires { (size ≡ 1) ⊎ (size ≡ 2) ⊎ (size ≡ 4) ⊎ (size ≡ 8) ⊎ (size ≡ 16) }
+    ensures found {
+        (n : _) → result ≡ Ok n → (buf.old.now ≡ specs.compact n ++ buf.new.now) × (n < 256 ^ size)
+    }
+    ensures missing {
+        (fault : _) → result ≡ Err fault → (m : ℕ) (rest : List ℕ) → m < 256 ^ size → buf.old.now ≢ specs.compact m ++ rest
+    }
+{
+    let input = *buf;
+    if input.len() == 0 {
+        return Err(Fault::Short);
+    }
+    let p = input[0] as u128;
+    let mode = p % 4;
+    let mut rest = &input[1..];
+    if mode == 0 {
+        *buf = rest;
+        return Ok(p / 4);
+    }
+    if mode == 1 {
+        let high = match take_number(&mut rest, 1) {
+            Some(high) => high,
+            None => return Err(Fault::Short),
+        };
+        let v = (p + 256 * high) / 4;
+        if v < 64 || (size == 1 && v > 255) {
+            return Err(Fault::Range);
+        }
+        *buf = rest;
+        return Ok(v);
+    }
+    if mode == 2 {
+        if size == 1 {
+            return Err(Fault::Prefix);
+        }
+        let high = match take_number(&mut rest, 3) {
+            Some(high) => high,
+            None => return Err(Fault::Short),
+        };
+        let v = (p + 256 * high) / 4;
+        if v < 16384 || (size == 2 && v > 65535) {
+            return Err(Fault::Range);
+        }
+        *buf = rest;
+        return Ok(v);
+    }
+    if size <= 2 {
+        return Err(Fault::Prefix);
+    }
+    let k = (p / 4) as usize + 4;
+    if k > size {
+        if size == 4 {
+            return Err(Fault::Range);
+        }
+        return Err(Fault::Prefix);
+    }
+    let v = match take_number(&mut rest, k) {
+        Some(v) => v,
+        None => return Err(Fault::Short),
+    };
+    if k == 4 {
+        if v < 1073741824 {
+            return Err(Fault::Range);
+        }
+    } else if (v >> (8 * (k - 1))) == 0 {
+        return Err(Fault::Range);
+    }
+    *buf = rest;
+    Ok(v)
+}

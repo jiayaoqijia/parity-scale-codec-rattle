@@ -1,0 +1,55 @@
+// Copyright 2026 The parity-scale-codec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Why an input isn't the encoding of a value. That it is refused is proved. Which error it gets is only tested.
+
+use std::fmt;
+
+/// Why decoding failed: a description, and the ones of the errors that it came from, as with the crate's feature
+/// `chain-error`, which its default features turn on. `Display` gives the same text as the crate.
+#[derive(Clone, Debug, Eq, PartialEq, Drop)]
+pub struct Error {
+    /// The innermost description first
+    descs: Vec<&'static str>,
+}
+
+impl Error {
+    /// An error with this description
+    pub fn new(desc: &'static str) -> Error {
+        let mut descs: Vec<&'static str> = Vec::new();
+        descs.push(desc);
+        Error { descs }
+    }
+
+    /// This error, as the cause of another with this description
+    pub fn chain(self, desc: &'static str) -> Error {
+        let mut descs = self.descs;
+        descs.push(desc);
+        Error { descs }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count = self.descs.len();
+        let mut i = count;
+        let mut indent: usize = 0;
+        while i > 0 {
+            i -= 1;
+            let mut t: usize = 0;
+            while t < indent {
+                f.write_str("\t")?;
+                t += 1;
+            }
+            f.write_str(self.descs[i])?;
+            if i > 0 {
+                f.write_str(":")?;
+                f.write_str("\n")?;
+            } else if indent != 0 {
+                f.write_str("\n")?;
+            }
+            indent += 1;
+        }
+        Ok(())
+    }
+}

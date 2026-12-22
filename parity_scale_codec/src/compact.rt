@@ -1,0 +1,85 @@
+// Copyright 2026 The parity-scale-codec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Compact numbers: small ones take fewer bytes.
+
+use crate::decode::{Decode, DecodeAll};
+use crate::encode::Encode;
+use crate::error::Error;
+use crate::reading::{Fault, take_compact};
+
+ghost { from native.List use length };
+
+/// A number that is written in the compact form
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub struct Compact<T>(pub T);
+
+/// Writes `n` as a compact number.
+pub(crate) fn put_compact(dest: &mut Vec<u8>, n: u128)
+    ensures { dest.new ≡ dest.old ++ specs.compact n }
+{
+    if n < 64 {
+        dest.push((n * 4) as u8);
+    } else if n < 16384 {
+        let x = (n * 4 + 1) as u16;
+        dest.extend_from_slice(&x.to_le_bytes());
+    } else if n < 1073741824 {
+        let x = (n * 4 + 2) as u32;
+        dest.extend_from_slice(&x.to_le_bytes());
+    } else {
+        let mut k: usize = 4;
+        while k < 16 && (n >> (8 * k)) != 0 {
+            k += 1;
+        }
+        dest.push((4 * (k - 4) + 3) as u8);
+        let mut x = n;
+        let mut j = 0;
+        while j < k {
+            dest.push((x % 256) as u8);
+            x /= 256;
+            j += 1;
+        }
+    }
+}
+
+macro_rules! compacts {
+    ($($type:ident $size:literal $range:literal $prefix:literal)*) => { $(
+        impl Encode for Compact<$type> {
+            ghost encoding = { λ it. specs.compact it.field-0 };
+
+            #[inline]
+            fn encode_to(&self, dest: &mut Vec<u8>) {
+                put_compact(dest, self.0 as u128);
+            }
+        }
+
+        impl Decode for Compact<$type> {
+            ghost fits = { λ it. it.field-0 < 256 ^ $size };
+
+            #[inline]
+            fn decode(input: &mut &[u8]) -> Result<Compact<$type>, Error> {
+                match take_compact(input, $size) {
+                    Ok(n) => Ok(Compact(n as $type)),
+                    Err(Fault::Short) => Err(Error::new("Not enough data to fill buffer")),
+                    Err(Fault::Range) => Err(Error::new($range)),
+                    Err(Fault::Prefix) => Err(Error::new($prefix)),
+                }
+            }
+
+            #[inline]
+            fn number_size() -> usize {
+                0
+            }
+        }
+
+        impl DecodeAll for Compact<$type> {}
+    )* };
+}
+
+compacts! {
+    u8 1 "out of range decoding Compact<u8>" "unexpected prefix decoding Compact<u8>"
+    u16 2 "out of range decoding Compact<u16>" "unexpected prefix decoding Compact<u16>"
+    u32 4 "out of range decoding Compact<u32>" "unexpected prefix decoding Compact<u32>"
+    u64 8 "out of range decoding Compact<u64>" "unexpected prefix decoding Compact<u64>"
+    u128 16 "out of range decoding Compact<u128>" "unexpected prefix decoding Compact<u128>"
+}

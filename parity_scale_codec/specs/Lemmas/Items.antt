@@ -1,0 +1,77 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lists of values: their encodings one after the other, and properties of each.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.parity_scale_codec.specs use All, Countable, all_of, compact, sequence
+from Rattle.parity_scale_codec.specs.Lemmas.Compact use compact-same
+from RattleGenerated.Prelude use ⊤
+from native.List use drop, get_elem?, length, length-append, take
+from std.Option use some
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub all_of-push : {A : Type 0} (encoding : A → List ℕ) (xs : List A) (x : A) →
+    all_of encoding (xs ++ [ x ]) ≡ all_of encoding xs ++ encoding x
+all_of-push encoding [] x = append-nil (encoding x)
+all_of-push encoding (y ∷ ys) x =
+    ap (λ it. encoding y ++ it) (all_of-push encoding ys x) ∙ sym (append_assoc (encoding y) (all_of encoding ys) (encoding x))
+
+pub all-push : {A : Type 0} (holds : A → Type 0) (xs : List A) (x : A) → All holds xs → holds x → All holds (xs ++ [ x ])
+all-push holds [] x _ h = (h, tt)
+all-push holds (y ∷ ys) x each h = (each.0, all-push holds ys x each.1 h)
+
+pub all-right : {A : Type 0} (holds : A → Type 0) (xs ys : List A) → All holds (xs ++ ys) → All holds ys
+all-right holds [] ys each = each
+all-right holds (x ∷ xs) ys each = all-right holds xs ys each.1
+
+-- A list that is longer than a front of it has one more item after that front.
+pub one_more : {A : Type 0} (values more : List A) (len : ℕ) → length (values ++ more) ≡ len → length values < len →
+    (m : A) × (ms : List A) × (more ≡ m ∷ ms)
+one_more values [] len total few = absurd (omega (total, few, length-append values [], append-nil values))
+one_more values (m ∷ ms) len total few = (m, ms, refl)
+
+-- While a collection is read: if fewer than all of its items have been read, the bytes left begin with the next one.
+pub next_item : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (input buf rest : List ℕ) (len : ℕ)
+    (values others : List A) →
+    input ≡ compact len ++ (all_of encoding values ++ buf) → length values < len → len < 256 ^ 4 →
+    Countable others → All fits others → input ≡ sequence encoding others ++ rest →
+    (more : List A) × (others ≡ values ++ more) × (buf ≡ all_of encoding more ++ rest) →
+    (m : A) × (ms : List A) × (others ≡ values ++ (m ∷ ms)) × fits m
+      × (buf ≡ encoding m ++ (all_of encoding ms ++ rest))
+next_item encoding fits input buf rest len values others read few small counted each same forced =
+    let header = compact-same len (length others) (all_of encoding values ++ buf) (all_of encoding others ++ rest)
+      (omega small) (omega counted)
+      (sym read ∙ same ∙ append_assoc (compact (length others)) (all_of encoding others) rest) in
+    let total : length (values ++ forced.0) ≡ len = ap length (sym forced.1) ∙ sym header.0 in
+    let next = one_more values forced.0 len total few in
+    let whole : others ≡ values ++ (next.0 ∷ next.1) = forced.1 ∙ ap (λ it. values ++ it) next.2 in
+    let fit = (all-right fits values (next.0 ∷ next.1) (subst (All fits) whole each)).0 in
+    ( next.0, next.1, whole, fit
+    , forced.2 ∙ ap (λ it. all_of encoding it ++ rest) next.2 ∙ append_assoc (encoding next.0) (all_of encoding next.1) rest )
+
+-- A property that each item at an index has
+pub all-at : {A : Type 0} (holds : A → Type 0) (xs : List A) →
+    ((index : ℕ) (it : A) → get_elem? xs index ≡ some it → holds it) → All holds xs
+all-at holds [] _ = tt
+all-at holds (x ∷ xs) each = (each 0 x refl, all-at holds xs (λ index it found. each (suc index) it found))
+
+-- What every value has
+pub all-true : {A : Type 0} (xs : List A) → All (λ _. ⊤) xs
+all-true [] = tt
+all-true (x ∷ xs) = (tt, all-true xs)
+
+-- Items that each take `size` bytes take `size` bytes each.
+pub all_of-length : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (size : ℕ) →
+    ((it : A) → fits it → length (encoding it) ≡ size) → (xs : List A) → All fits xs →
+    length (all_of encoding xs) ≡ length xs * size
+all_of-length {A = A} encoding fits size each [] _ =
+    let a : length (all_of encoding []) ≡ 0 = refl in
+    let b : length {A = A} [] ≡ 0 = refl in
+      grind (a, b)
+all_of-length encoding fits size each (x ∷ xs) both =
+    let rest = all_of-length encoding fits size each xs both.1 in
+    let one = each x both.0 in
+    let l : length (x ∷ xs) ≡ suc (length xs) = refl in
+      length-append (encoding x) (all_of encoding xs) ∙ grind (rest, one, l)

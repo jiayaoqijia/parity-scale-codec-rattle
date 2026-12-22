@@ -1,0 +1,69 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.parity_scale_codec.crate.given use
+    compact-put_compact-given, error-impl-fmt-Display-for-Error-fmt-given,
+    decode-impl-Decode-for-Vec-T-decode-given, reading-take_number-given, encode-put_items-given
+from Rattle.parity_scale_codec.specs use All, Countable, all_of, compact, number, sequence, width_from, width
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from native.List use drop, length, take
+from std.List use List, ◌++◌, ◌∷◌
+from RattleGenerated.Prelude use ⊤
+from Prim.Native.Nat use ◌*◌, ◌+◌
+from std.Path use ◌≡◌
+
+-- The bytes from `i` to `size`, read from the top
+abbrev pub reading-take_number {𝓁} : reading-take_number-given {𝓁, _}
+reading-take_number = record {
+  loop-i = λ now.
+      (now.i ≤ now.size) × (now.size ≤ length now.input.now) × (now.size ≤ 16)
+      × (now.n ≡ of_little_endian (drop now.i (take now.size now.input.now)))
+      × (now.n < 256 ^ (now.size - now.i));
+  loop-i-measure = λ now. now.i;
+}
+
+-- What has been written, with what the items that are left will write, is all of it.
+abbrev pub encode-put_items {𝓁} : (g : _) → encode-put_items-given {𝓁, _} g
+encode-put_items g = record {
+  loop-item = λ now.
+      now.dest.old ++ all_of g.T-Encode.encoding now.item-iterator
+        ≡ now.args.dest.old ++ all_of g.T-Encode.encoding now.items.now;
+}
+
+-- The values so far came from the front, and every way to read the whole input begins with them.
+abbrev pub decode-impl-Decode-for-Vec-T-decode {𝓁} :
+    (g : _) → decode-impl-Decode-for-Vec-T-decode-given {𝓁, _} g
+decode-impl-Decode-for-Vec-T-decode g = record {
+  loop-i = λ now.
+      let encoding = g.T-Encode.encoding in
+      let fits = g.T-Decode.fits in
+      (now.args.input.old.now ≡ compact now.len ++ (all_of encoding now.values ++ now.input.old.now))
+      × All fits now.values × (length now.values ≡ now.i) × (now.i ≤ now.len) × (now.len < 256 ^ 4)
+      × ((others : List _) (rest : List ℕ) → Countable others → All fits others →
+          now.args.input.old.now ≡ sequence encoding others ++ rest →
+          (more : List _) × (others ≡ now.values ++ more) × (now.input.old.now ≡ all_of encoding more ++ rest));
+  loop-i-measure = λ now. now.len - now.i;
+}
+
+-- The prefix of a large number, and the bytes of it that are still to be written
+abbrev pub compact-put_compact {𝓁} : compact-put_compact-given {𝓁, _}
+compact-put_compact = record {
+  loop-k = λ now. (4 ≤ now.k) × (now.k ≤ 16) × (width_from (16 - now.k) now.k now.n ≡ width now.n);
+  loop-k-measure = λ now. 16 - now.k;
+  loop-j = λ now.
+      (now.j ≤ now.k) × (now.k ≡ width now.n)
+      × (now.dest.old ++ number (now.k - now.j) now.x ≡ now.args.dest.old ++ ((4 * (now.k - 4) + 3) ∷ number now.k now.n));
+  loop-j-measure = λ now. now.k - now.j;
+}
+
+abbrev pub error-impl-fmt-Display-for-Error-fmt {𝓁} : error-impl-fmt-Display-for-Error-fmt-given {𝓁, _}
+error-impl-fmt-Display-for-Error-fmt = record {
+  loop-i = λ now. (now.count ≡ length now.self.now.descs) × (now.indent + now.i ≡ now.count);
+  loop-i-measure = λ now. now.i;
+  loop-t = λ now. (now.count ≡ length now.self.now.descs) × (now.indent + now.i + 1 ≡ now.count);
+  loop-t-measure = λ now. now.indent - now.t;
+}

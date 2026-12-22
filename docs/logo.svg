@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img"
+  aria-label="parity-scale-codec-rattle: compact numbers of one, two and four bytes, and a check mark, between brackets">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke="#4f6fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 34 H16 V94 H26"/>
+    <path d="M102 34 H112 V94 H102"/>
+  </g>
+  <g fill="#7fa7ff">
+    <rect x="30" y="58" width="10" height="20" rx="3"/>
+    <rect x="44" y="50" width="10" height="28" rx="3" opacity="0.55"/>
+    <rect x="56" y="50" width="10" height="28" rx="3"/>
+    <rect x="70" y="42" width="6" height="36" rx="3" opacity="0.55"/>
+    <rect x="78" y="42" width="6" height="36" rx="3"/>
+    <rect x="86" y="42" width="6" height="36" rx="3"/>
+    <rect x="94" y="42" width="6" height="36" rx="3"/>
+  </g>
+  <path d="M66 86 L75 96 L92 74" fill="none" stroke="#16213a" stroke-width="17" stroke-linecap="round"
+    stroke-linejoin="round"/>
+  <path d="M66 86 L75 96 L92 74" fill="none" stroke="#5fe3a1" stroke-width="8" stroke-linecap="round"
+    stroke-linejoin="round"/>
+</svg>

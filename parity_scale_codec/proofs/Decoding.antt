@@ -1,0 +1,175 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading collections and strings
+
+from RattleGenerated.Prelude use ThisTarget
+mod Decoding ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Logic use inl, inr, ◌⊎◌
+from native.Nat use div-eq-sub-div
+from native.Bits use two-pow-pos
+from Rattle.parity_scale_codec.specs use All, all_of, compact, number, sequence, width, width_from
+from Rattle.parity_scale_codec.specs.Lemmas.Compact use pow-256, width-stop
+from Rattle.parity_scale_codec.specs.Lemmas.Items use all-push, all_of-length, all_of-push, next_item
+from Rattle.parity_scale_codec.specs.Lemmas.Compact use compact-same
+from native.Nat use le-div_iff_mul-le
+from native.List use length-append
+use Rattle.parity_scale_codec.crate.needs as needs
+from native.List use length, lengths
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+
+-- ---- `put_compact`
+
+pub compact-put_compact-loop-j-init {𝓁} : needs.compact-put_compact-loop-j-init-goal {𝓁}
+compact-put_compact-loop-j-init known =
+    let inv = known.loop-k.invariant in
+    let n = known.args.n in
+    let k = known.loop-k.k in
+    let stop : n < 256 ^ k =
+      elim known.not-then-k-lt16.branch [
+        inl way ↦
+          let sixteen : k ≡ 16 = omega (inv.1, way.if-k-lt16.is) in
+          let all : 256 ^ 16 ≡ 2 ^ 128 = refl in
+            subst (λ x. n < 256 ^ x) (sym sixteen) (omega (all, known.ranges.n))
+      | inr way ↦
+          let cases : (n < 2 ^ (8 * k)) ⊎ (2 ^ (8 * k) ≤ n) = omega in
+            elim cases [
+              inl few ↦ subst (λ x. n < x) (pow-256 k) few
+            | inr many ↦
+                let one = div-eq-sub-div {m = 2 ^ (8 * k)} {n = n} (two-pow-pos (8 * k)) many in
+                  absurd (omega (one, way.if-n-ne0.is))
+            ]
+      ] in
+    let w : width_from (16 - k) k n ≡ k = width-stop (16 - k) k n stop in
+    let pfx = 4 * (k - 4) + 3 in
+    let pushed = known.push-else-n-lt1073741824.ensures.value in
+    let zero : k - 0 ≡ k = omega in
+    ( omega
+    , sym w ∙ inv.2
+    , ap (λ l. l ++ number (k - 0) n) pushed ∙ append_assoc known.args.dest.old [ pfx ] (number (k - 0) n)
+        ∙ ap (λ m. known.args.dest.old ++ (pfx ∷ number m n)) zero )
+
+-- ---- `decode_all`
+
+pub decode-DecodeAll-decode_all-returns-in_err-value-clause-missing {𝓁} :
+    needs.decode-DecodeAll-decode_all-returns-in_err-value-clause-missing-goal {𝓁}
+decode-DecodeAll-decode_all-returns-in_err-value-clause-missing generics known _ _ it fits same =
+    known.decode-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is it [] fits
+      (same ∙ sym (append-nil (generics.Self-Encode.encoding it)))
+
+pub decode-DecodeAll-decode_all-returns-then-len-ne0-clause-missing {𝓁} :
+    needs.decode-DecodeAll-decode_all-returns-then-len-ne0-clause-missing-goal {𝓁}
+decode-DecodeAll-decode_all-returns-then-len-ne0-clause-missing generics known _ _ it fits same =
+    let both = known.decode-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is it [] fits
+      (same ∙ sym (append-nil (generics.Self-Encode.encoding it))) in
+    known.if-len-ne0.is (known.len.ensures.value ∙ ap length both.1)
+
+-- ---- `Vec<T>`
+
+pub decode-impl-Decode-for-Vec-T-decode-returns-then-len-len {𝓁} :
+    needs.decode-impl-Decode-for-Vec-T-decode-returns-then-len-len-goal {𝓁}
+decode-impl-Decode-for-Vec-T-decode-returns-then-len-len generics known = record {
+  found = λ it is. absurd (grind_qf only (is));
+  only = λ it is. absurd (grind_qf only (is));
+  missing = λ error is others rest fits same.
+      let encoding = generics.T-Encode.encoding in
+      let len = known.in_ok-len.field-0 in
+      let size = known.number_size-size.result in
+      let count : length others < 256 ^ 4 = omega (fits.0) in
+      let both = known.take_length-len.ensures.only len known.in_ok-len.is (length others) (all_of encoding others ++ rest) count
+        (same ∙ append_assoc (compact (length others)) (all_of encoding others) rest) in
+      let each = all_of-length encoding generics.T-Decode.fits size
+        (known.number_size-size.ensures.value known.if-size-gt0.is) others fits.1 in
+      let left : known.len.result ≡ length (all_of encoding others) + length rest =
+        known.len.ensures.value ∙ ap length both.1 ∙ length-append (all_of encoding others) rest in
+      let enough : len * size ≤ known.len.result = grind (both.0, each, left) in
+      let back : len ≤ known.len.result / size = (le-div_iff_mul-le {k = size} {x = len} {y = known.len.result} known.if-size-gt0.is).1 enough in
+        omega (back, known.if-len-len.is);
+}
+
+pub decode-impl-Decode-for-Vec-T-decode-returns-in-Err {𝓁} :
+    needs.decode-impl-Decode-for-Vec-T-decode-returns-in-Err-goal {𝓁}
+decode-impl-Decode-for-Vec-T-decode-returns-in-Err generics known = record {
+  found = λ it is. absurd (grind_qf only (is));
+  only = λ it is. absurd (grind_qf only (is));
+  missing = λ error is other rest fits same.
+      let inv = known.loop-i.invariant in
+      let next = next_item generics.T-Encode.encoding generics.T-Decode.fits known.args.input.old.now
+        known.loop-i.input.now rest known.in_ok-len.field-0 known.loop-i.values other inv.0
+        (omega (inv.2, known.loop-i-test.is)) inv.4 fits.0 fits.1 same (inv.5 other rest fits.0 fits.1 same) in
+      known.decode.ensures.missing known.in-Err.field-0 known.in-Err.is next.0
+        (all_of generics.T-Encode.encoding next.1 ++ rest) next.3 next.4;
+}
+
+pub decode-impl-Decode-for-Vec-T-decode-loop-i-preserved {𝓁} :
+    needs.decode-impl-Decode-for-Vec-T-decode-loop-i-preserved-goal {𝓁}
+decode-impl-Decode-for-Vec-T-decode-loop-i-preserved generics known =
+    let encoding = generics.T-Encode.encoding in
+    let fits = generics.T-Decode.fits in
+    let inv = known.loop-i.invariant in
+    let values = known.loop-i.values in
+    let v = known.in-Ok.field-0 in
+    let found = known.decode.ensures.found v known.in-Ok.is in
+    let pushed : known.borrow-push.new ≡ values ++ [ v ] = known.push.ensures.value in
+    let header = compact known.in_ok-len.field-0 in
+    let after = known.borrow-decode.new.now in
+    ( inv.0 ∙ ap (λ x. header ++ (all_of encoding values ++ x)) found.1
+        ∙ ap (λ x. header ++ x) (sym (append_assoc (all_of encoding values) (encoding v) after))
+        ∙ ap (λ x. header ++ (x ++ after)) (sym (all_of-push encoding values v) ∙ ap (all_of encoding) (sym pushed))
+    , subst (All fits) (sym pushed) (all-push fits values v inv.1 found.0)
+    , grind (pushed, inv.2, known.i.is, lengths)
+    , omega (known.i.is, known.loop-i-test.is)
+    , inv.4
+    , λ others rest counted each same.
+        let next = next_item encoding fits known.args.input.old.now known.loop-i.input.now rest known.in_ok-len.field-0 values others
+          inv.0 (omega (inv.2, known.loop-i-test.is)) inv.4 counted each same (inv.5 others rest counted each same) in
+        let both = known.decode.ensures.only v known.in-Ok.is next.0 (all_of encoding next.1 ++ rest) next.3 next.4 in
+        ( next.1
+        , next.2 ∙ ap (λ x. values ++ (x ∷ next.1)) (sym both.0) ∙ sym (append_assoc values [ v ] next.1)
+            ∙ ap (λ x. x ++ next.1) (sym pushed)
+        , both.1 ) )
+
+-- A list with nothing in it
+empty : {A : Type 0} (xs : List A) → length xs ≡ 0 → xs ≡ []
+empty [] _ = refl
+empty (x ∷ xs) none = absurd (omega (none))
+
+pub decode-impl-Decode-for-Vec-T-decode-returns {𝓁} : needs.decode-impl-Decode-for-Vec-T-decode-returns-goal {𝓁}
+decode-impl-Decode-for-Vec-T-decode-returns generics known =
+    let encoding = generics.T-Encode.encoding in
+    let inv = known.loop-i.invariant in
+    let values = known.loop-i.values in
+    let len = known.in_ok-len.field-0 in
+    let full : length values ≡ len = inv.2 ∙ omega (inv.3, known.loop-i-test.is) in
+    let rest_now : known.args.input.new.now ≡ known.loop-i.input.now = ap (λ it. it.now) known.end-input in
+    let fits = generics.T-Decode.fits in
+    let input = known.args.input.old.now in
+    let left = known.loop-i.input.now in
+    let n32 : 256 ^ 4 ≡ 4294967296 = refl in
+    let m32 : 2 ^ 32 ≡ 4294967296 = refl in
+    let whole : input ≡ sequence encoding values ++ known.args.input.new.now =
+      inv.0 ∙ ap (λ l. compact l ++ (all_of encoding values ++ left)) (sym full)
+        ∙ sym (append_assoc (compact (length values)) (all_of encoding values) left) ∙ ap (λ l. sequence encoding values ++ l) (sym rest_now) in
+    record {
+      found = λ it is.
+        let eq : values ≡ it = grind_qf only (is) in
+        let counted : length values < 2 ^ 32 = omega (full, inv.4, n32, m32) in
+          ( subst (λ x. (length x < 2 ^ 32) × All fits x) eq (counted, inv.1)
+          , subst (λ x. input ≡ sequence encoding x ++ known.args.input.new.now) eq whole );
+      only = λ it is other rest each same.
+        let eq : values ≡ it = grind_qf only (is) in
+        let forced = inv.5 other rest each.0 each.1 same in
+        let header = compact-same len (length other) (all_of encoding values ++ left) (all_of encoding other ++ rest)
+          (omega (inv.4, n32)) (omega (each.0, m32))
+          (sym inv.0 ∙ same
+            ∙ append_assoc (compact (length other)) (all_of encoding other) rest) in
+        let sizes : length (values ++ forced.0) ≡ length values + length forced.0 = length-append values forced.0 in
+        let none : forced.0 ≡ [] = empty forced.0 (omega (header.0, full, sizes, ap length forced.1)) in
+          ( sym eq ∙ sym (append-nil values) ∙ ap (λ m. values ++ m) (sym none) ∙ sym forced.1
+          , rest_now ∙ forced.2 ∙ ap (λ m. all_of encoding m ++ rest) none );
+      missing = λ error is. absurd (grind_qf only (is));
+    }

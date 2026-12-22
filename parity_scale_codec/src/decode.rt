@@ -1,0 +1,360 @@
+// Copyright 2026 The parity-scale-codec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Which types can be read, and how
+
+use crate::encode::Encode;
+use crate::error::Error;
+use crate::reading::{Fault, take_bytes, take_compact, take_number};
+
+ghost { from Rattle.parity_scale_codec.specs use All, AreBytes, Countable, Either, Maybe, None_fits, Only, Reads };
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+ghost { from Rattle.core.specs.Numbers.Int use Fits };
+ghost { from native.List use length };
+
+/// A type whose values SCALE can read. In the crate, the two traits are apart. Here this one extends `Encode`, since
+/// its contract speaks of the encoding.
+pub trait Decode: Encode {
+    /// Which values the type has
+    ghost fits: { Self → Type 0 };
+
+    /// Reads the value that comes first, and moves `input` past it. After an error, where `input` points is
+    /// unspecified, as in the crate.
+    fn decode(input: &mut &[u8]) -> Result<Self, Error>
+        ensures found { (it : _) → result ≡ Ok it → Reads Self-Encode.encoding fits input.old.now it input.new.now }
+        ensures only { (it : _) → result ≡ Ok it → Only Self-Encode.encoding fits input.old.now it input.new.now }
+        ensures missing { (error : _) → result ≡ Err error → None_fits Self-Encode.encoding fits input.old.now };
+
+    /// For a number, the count of its bytes, which every value takes; 0 for other types. A `Vec` of numbers checks its
+    /// length against the input first, as the crate does.
+    fn number_size() -> usize
+        ensures { 0 < result → (it : _) → fits it → length (Self-Encode.encoding it) ≡ result };
+}
+
+/// Reads a value that the whole input is the encoding of.
+pub trait DecodeAll: Decode + Drop {
+    /// The value whose encoding is exactly the input. `input` moves past it.
+    final fn decode_all(input: &mut &[u8]) -> Result<Self, Error>
+        ensures found {
+            (it : _) → result ≡ Ok it → Self-Decode.fits it × (input.old.now ≡ Self-Encode.encoding it)
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) → Self-Decode.fits other →
+            input.old.now ≡ Self-Encode.encoding other → it ≡ other
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → Self-Decode.fits it →
+            input.old.now ≢ Self-Encode.encoding it
+        }
+    {
+        let value = Self::decode(input)?;
+        if input.len() != 0 {
+            return Err(Error::new("Input buffer has still data left after decoding!"));
+        }
+        Ok(value)
+    }
+}
+
+macro_rules! numbers {
+    ($($type:ident $size:literal)*) => { $(
+        impl Decode for $type {
+            ghost fits = { λ it. it < 256 ^ $size };
+
+            #[inline]
+            fn decode(input: &mut &[u8]) -> Result<$type, Error> {
+                match take_number(input, $size) {
+                    Some(n) => Ok(n as $type),
+                    None => Err(Error::new("Not enough data to fill buffer")),
+                }
+            }
+
+            #[inline]
+            fn number_size() -> usize {
+                $size
+            }
+        }
+
+        impl DecodeAll for $type {}
+    )* };
+}
+
+numbers! { u8 1 u16 2 u32 4 u64 8 u128 16 }
+
+macro_rules! signed {
+    ($($type:ident $unsigned:ident $size:literal $bits:literal)*) => { $(
+        impl Decode for $type {
+            ghost fits = { Fits $bits };
+
+            #[inline]
+            fn decode(input: &mut &[u8]) -> Result<$type, Error> {
+                match take_number(input, $size) {
+                    Some(n) => Ok((n as $unsigned).cast_signed()),
+                    None => Err(Error::new("Not enough data to fill buffer")),
+                }
+            }
+
+            #[inline]
+            fn number_size() -> usize {
+                $size
+            }
+        }
+
+        impl DecodeAll for $type {}
+    )* };
+}
+
+signed! { i8 u8 1 8 i16 u16 2 16 i32 u32 4 32 i64 u64 8 64 i128 u128 16 128 }
+
+impl Decode for bool {
+    ghost fits = { λ _. ⊤ };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<bool, Error> {
+        match take_number(input, 1) {
+            Some(n) => {
+                if n == 0 {
+                    Ok(false)
+                } else if n == 1 {
+                    Ok(true)
+                } else {
+                    Err(Error::new("Invalid boolean representation"))
+                }
+            }
+            None => Err(Error::new("Not enough data to fill buffer")),
+        }
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl DecodeAll for bool {}
+
+impl Decode for () {
+    ghost fits = { λ _. ⊤ };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<(), Error> {
+        let _ = input;
+        Ok(())
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+/// The length of a collection, as a compact `u32`
+fn take_length(input: &mut &[u8]) -> Result<usize, Error>
+    ensures found {
+        (n : _) → result ≡ Ok n → (input.old.now ≡ specs.compact n ++ input.new.now) × (n < 256 ^ 4)
+    }
+    ensures only {
+        (n : _) → result ≡ Ok n → (m : ℕ) (rest : List ℕ) → m < 256 ^ 4 → input.old.now ≡ specs.compact m ++ rest →
+        (n ≡ m) × (input.new.now ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (m : ℕ) (rest : List ℕ) → m < 256 ^ 4 → input.old.now ≢ specs.compact m ++ rest
+    }
+{
+    match take_compact(input, 4) {
+        Ok(n) => Ok(n as usize),
+        Err(Fault::Short) => Err(Error::new("Not enough data to fill buffer")),
+        Err(Fault::Range) => Err(Error::new("out of range decoding Compact<u32>")),
+        Err(Fault::Prefix) => Err(Error::new("unexpected prefix decoding Compact<u32>")),
+    }
+}
+
+impl<T: Decode + Drop> Decode for Vec<T> {
+    ghost fits = { λ it. Countable it × All T-Decode.fits it };
+
+    fn decode(input: &mut &[u8]) -> Result<Vec<T>, Error> {
+        let len = take_length(input)?;
+        let size = T::number_size();
+        if size > 0 && input.len() / size < len {
+            return Err(Error::new("Not enough data to decode vector"));
+        }
+        let mut values: Vec<T> = Vec::new();
+        let mut i: usize = 0;
+        while i < len {
+            match T::decode(input) {
+                Ok(value) => values.push(value),
+                Err(error) => return Err(error),
+            }
+            i += 1;
+        }
+        Ok(values)
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl<T: Decode + Drop> DecodeAll for Vec<T> {}
+
+impl Decode for String {
+    ghost fits = { λ it. Countable it × IsUtf8 it };
+
+    fn decode(input: &mut &[u8]) -> Result<String, Error> {
+        let len = take_length(input)?;
+        let bytes = match take_bytes(input, len) {
+            Some(bytes) => bytes,
+            None => return Err(Error::new("Not enough data to decode vector")),
+        };
+        match String::from_utf8(bytes.to_vec()) {
+            Ok(text) => Ok(text),
+            Err(_) => Err(Error::new("Invalid utf8 sequence")),
+        }
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl DecodeAll for String {}
+
+impl<const N: usize> Decode for [u8; N] {
+    ghost fits = { λ it. AreBytes it × (length it ≡ N) };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<[u8; N], Error> {
+        let bytes = match take_bytes(input, N) {
+            Some(bytes) => bytes,
+            None => return Err(Error::new("Not enough data to fill buffer")),
+        };
+        let mut whole = [0; N];
+        whole.copy_from_slice(bytes);
+        Ok(whole)
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl<const N: usize> DecodeAll for [u8; N] {}
+
+impl<T: Decode + Drop> Decode for Option<T> {
+    ghost fits = { Maybe T-Decode.fits };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<Option<T>, Error> {
+        match take_number(input, 1) {
+            Some(n) => {
+                if n == 0 {
+                    Ok(None)
+                } else if n == 1 {
+                    match T::decode(input) {
+                        Ok(value) => Ok(Some(value)),
+                        Err(error) => Err(error.chain("Could not decode `Option::Some(T)`")),
+                    }
+                } else {
+                    Err(Error::new("unexpected first byte decoding Option"))
+                }
+            }
+            None => Err(Error::new("Not enough data to fill buffer").chain("Could not decode variant byte for `Option`")),
+        }
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl<T: Decode + Drop> DecodeAll for Option<T> {}
+
+impl<T: Decode + Drop, E: Decode + Drop> Decode for core::result::Result<T, E> {
+    ghost fits = { Either T-Decode.fits E-Decode.fits };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<core::result::Result<T, E>, Error> {
+        match take_number(input, 1) {
+            Some(n) => {
+                if n == 0 {
+                    match T::decode(input) {
+                        Ok(value) => Ok(Ok(value)),
+                        Err(error) => Err(error.chain("Could not Decode `Result::Ok(T)`")),
+                    }
+                } else if n == 1 {
+                    match E::decode(input) {
+                        Ok(value) => Ok(Err(value)),
+                        Err(error) => Err(error.chain("Could not decode `Result::Error(E)`")),
+                    }
+                } else {
+                    Err(Error::new("unexpected first byte decoding Result"))
+                }
+            }
+            None => Err(Error::new("Not enough data to fill buffer").chain("Could not result variant byte for `Result`")),
+        }
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl<T: Decode + Drop, E: Decode + Drop> DecodeAll for core::result::Result<T, E> {}
+
+impl<A: Decode + Drop, B: Decode + Drop> Decode for (A, B) {
+    ghost fits = { λ it. A-Decode.fits it.0 × B-Decode.fits it.1 };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<(A, B), Error> {
+        let a = A::decode(input)?;
+        let b = B::decode(input)?;
+        Ok((a, b))
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl<A: Decode + Drop, B: Decode + Drop> DecodeAll for (A, B) {}
+
+impl<A: Decode + Drop, B: Decode + Drop, C: Decode + Drop> Decode for (A, B, C) {
+    ghost fits = { λ it. A-Decode.fits it.0 × B-Decode.fits it.1 × C-Decode.fits it.2 };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<(A, B, C), Error> {
+        let a = A::decode(input)?;
+        let b = B::decode(input)?;
+        let c = C::decode(input)?;
+        Ok((a, b, c))
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl<A: Decode + Drop, B: Decode + Drop, C: Decode + Drop> DecodeAll for (A, B, C) {}
+
+impl<T: Decode + Drop> Decode for Box<T> {
+    ghost fits = { T-Decode.fits };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<Box<T>, Error> {
+        let value = T::decode(input)?;
+        Ok(Box::new(value))
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        0
+    }
+}
+
+impl<T: Decode + Drop> DecodeAll for Box<T> {}

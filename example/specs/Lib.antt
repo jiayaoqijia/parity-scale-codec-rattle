@@ -1,0 +1,20 @@
+-- Copyright 2026 The parity-scale-codec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the encoding of a transfer is: its fields, one after the other
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.parity_scale_codec.specs use AreBytes, Countable, Maybe, compact, option, string
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.example.types use Transfer
+from native.List use length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub encoding : Transfer → List ℕ
+encoding it = it.to ++ compact it.amount.field-0 ++ option string it.memo
+
+-- Which transfers can be read: the fields of each are those of their types.
+abbrev pub Fits : Transfer → Type 0
+Fits it =
+    (AreBytes it.to × (length it.to ≡ 32)) × (it.amount.field-0 < 256 ^ 16) × Maybe (λ text. Countable text × IsUtf8 text) it.memo
