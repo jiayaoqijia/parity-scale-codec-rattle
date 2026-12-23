@@ -29,6 +29,30 @@ pub trait Decode: Encode {
     /// length against the input first, as the crate does.
     fn number_size() -> usize
         ensures { 0 < result → (it : _) → fits it → length (Self-Encode.encoding it) ≡ result };
+
+    /// The `len` values that come first, read in one go, or `None` if the type reads them one at a time. Like the
+    /// crate, only `u8` reads them in one go, as one slice of the input.
+    #[inline]
+    fn decode_bytes(input: &mut &[u8], len: usize) -> Option<Result<Vec<Self>, Error>>
+        ensures found {
+            (it : _) → result ≡ Some (Ok it) →
+            (length it ≡ len) × All fits it × (input.old.now ≡ specs.all_of Self-Encode.encoding it ++ input.new.now)
+        }
+        ensures only {
+            (it : _) → result ≡ Some (Ok it) → (others : List Self) (rest : List ℕ) → length others ≡ len →
+            All fits others → input.old.now ≡ specs.all_of Self-Encode.encoding others ++ rest →
+            (it ≡ others) × (input.new.now ≡ rest)
+        }
+        ensures missing {
+            (error : _) → result ≡ Some (Err error) → (others : List Self) (rest : List ℕ) → length others ≡ len →
+            All fits others → input.old.now ≢ specs.all_of Self-Encode.encoding others ++ rest
+        }
+        ensures skipped { result ≡ None → input.new.now ≡ input.old.now }
+    {
+        let _ = input;
+        let _ = len;
+        None
+    }
 }
 
 /// Reads a value that the whole input is the encoding of.
@@ -78,7 +102,35 @@ macro_rules! numbers {
     )* };
 }
 
-numbers! { u8 1 u16 2 u32 4 u64 8 u128 16 }
+numbers! { u16 2 u32 4 u64 8 u128 16 }
+
+/// A byte. A `Vec<u8>` takes its bytes from the input in one go.
+impl Decode for u8 {
+    ghost fits = { λ it. it < 256 ^ 1 };
+
+    #[inline]
+    fn decode(input: &mut &[u8]) -> Result<u8, Error> {
+        match take_number(input, 1) {
+            Some(n) => Ok(n as u8),
+            None => Err(Error::new("Not enough data to fill buffer")),
+        }
+    }
+
+    #[inline]
+    fn number_size() -> usize {
+        1
+    }
+
+    #[inline]
+    fn decode_bytes(input: &mut &[u8], len: usize) -> Option<Result<Vec<u8>, Error>> {
+        match take_bytes(input, len) {
+            Some(bytes) => Some(Ok(bytes.to_vec())),
+            None => Some(Err(Error::new("Not enough data to decode vector"))),
+        }
+    }
+}
+
+impl DecodeAll for u8 {}
 
 macro_rules! signed {
     ($($type:ident $unsigned:ident $size:literal $bits:literal)*) => { $(
@@ -176,6 +228,10 @@ impl<T: Decode + Drop> Decode for Vec<T> {
         let size = T::number_size();
         if size > 0 && input.len() / size < len {
             return Err(Error::new("Not enough data to decode vector"));
+        }
+        match T::decode_bytes(input, len) {
+            Some(read) => return read,
+            None => {}
         }
         let mut values: Vec<T> = Vec::new();
         let mut i: usize = 0;

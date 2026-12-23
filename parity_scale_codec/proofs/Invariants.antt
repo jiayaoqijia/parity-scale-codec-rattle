@@ -7,7 +7,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.parity_scale_codec.crate.given use
     compact-put_compact-given, error-impl-fmt-Display-for-Error-fmt-given,
-    decode-impl-Decode-for-Vec-T-decode-given, reading-take_number-given, encode-put_items-given
+    decode-impl-Decode-for-Vec-T-decode-given, reading-take_number-given, encode-Encode-encode_items-given
 from Rattle.parity_scale_codec.specs use All, Countable, all_of, compact, number, sequence, width_from, width
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from native.List use drop, length, take
@@ -27,11 +27,11 @@ reading-take_number = record {
 }
 
 -- What has been written, with what the items that are left will write, is all of it.
-abbrev pub encode-put_items {𝓁} : (g : _) → encode-put_items-given {𝓁, _} g
-encode-put_items g = record {
+abbrev pub encode-Encode-encode_items {𝓁} : (g : _) → encode-Encode-encode_items-given {𝓁, _} g
+encode-Encode-encode_items g = record {
   loop-item = λ now.
-      now.dest.old ++ all_of g.T-Encode.encoding now.item-iterator
-        ≡ now.args.dest.old ++ all_of g.T-Encode.encoding now.items.now;
+      now.dest.old ++ all_of g.Self-Encode.encoding now.item-iterator
+        ≡ now.args.dest.old ++ all_of g.Self-Encode.encoding now.items.now;
 }
 
 -- The values so far came from the front, and every way to read the whole input begins with them.

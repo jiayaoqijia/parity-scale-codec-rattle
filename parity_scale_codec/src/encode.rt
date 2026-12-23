@@ -18,6 +18,16 @@ pub trait Encode {
     fn encode_to(&self, dest: &mut Vec<u8>)
         ensures { dest.new ≡ dest.old ++ encoding self.now };
 
+    /// Writes the items one after the other. Like the crate, `u8` writes them in one go.
+    #[inline]
+    fn encode_items(items: &[Self], dest: &mut Vec<u8>)
+        ensures { dest.new ≡ dest.old ++ all_of Self-Encode.encoding items.now }
+    {
+        for item in items {
+            item.encode_to(dest);
+        }
+    }
+
     /// The encoding of the value
     final fn encode(&self) -> Vec<u8>
         ensures { result ≡ Self-Encode.encoding self.now }
@@ -74,6 +84,11 @@ impl Encode for u8 {
     fn encode_to(&self, dest: &mut Vec<u8>) {
         dest.push(*self);
     }
+
+    #[inline]
+    fn encode_items(items: &[u8], dest: &mut Vec<u8>) {
+        dest.extend_from_slice(items);
+    }
 }
 
 impl Encode for bool {
@@ -95,15 +110,6 @@ impl Encode for () {
     }
 }
 
-/// The items, one after the other
-fn put_items<T: Encode>(items: &[T], dest: &mut Vec<u8>)
-    ensures { dest.new ≡ dest.old ++ all_of T-Encode.encoding items.now }
-{
-    for item in items {
-        item.encode_to(dest);
-    }
-}
-
 /// Its length as a compact number, and then its items. The crate panics for 2^32 items or more; this writes their
 /// count all the same, and `Decode` refuses it.
 impl<T: Encode> Encode for Vec<T> {
@@ -112,7 +118,7 @@ impl<T: Encode> Encode for Vec<T> {
     #[inline]
     fn encode_to(&self, dest: &mut Vec<u8>) {
         put_compact(dest, self.len() as u128);
-        put_items(self.as_slice(), dest);
+        T::encode_items(self.as_slice(), dest);
     }
 }
 
