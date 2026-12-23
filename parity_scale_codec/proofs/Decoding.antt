@@ -6,7 +6,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Decoding ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from std.Logic use inl, inr, ◌⊎◌
 from native.Nat use div-eq-sub-div
 from native.Bits use two-pow-pos
@@ -17,7 +17,9 @@ from Rattle.parity_scale_codec.specs.Lemmas.Compact use compact-same
 from native.Nat use le-div_iff_mul-le
 from native.List use length-append
 use Rattle.parity_scale_codec.crate.needs as needs
-from native.List use length, lengths
+from native.List use get_elem?, length, lengths
+from std.Option use some
+from Rattle.core.specs.Traits.Clone use all_equal, same
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -173,3 +175,69 @@ decode-impl-Decode-for-Vec-T-decode-returns generics known =
           , rest_now ∙ forced.2 ∙ ap (λ m. all_of encoding m ++ rest) none );
       missing = λ error is. absurd (grind_qf only (is));
     }
+
+-- ---- `Vec<u8>`, in one go
+
+-- The items of a slice of `u8` are bytes.
+bytes-fit : (xs : List ℕ) → ((index byte : ℕ) → get_elem? xs index ≡ some byte → byte < 2 ^ 8)
+    → All (λ (it : ℕ). it < 256 ^ 1) xs
+bytes-fit [] _ = tt
+bytes-fit (x ∷ xs) each =
+    let p8 : 2 ^ 8 ≡ 256 = refl in
+    let p1 : 256 ^ 1 ≡ 256 = refl in
+    let first : x < 2 ^ 8 = each 0 x refl in
+    (omega only (first, p8, p1), bytes-fit xs (λ (i b : ℕ) (e : get_elem? xs i ≡ some b). each (suc i) b e))
+
+-- A byte's encoding is itself.
+pub all_of-bytes : (xs : List ℕ) → All (λ (it : ℕ). it < 256 ^ 1) xs → all_of (number 1) xs ≡ xs
+all_of-bytes [] _ = refl
+all_of-bytes (x ∷ xs) each =
+    let p1 : 256 ^ 1 ≡ 256 = refl in
+    let small : x < 256 = omega only (each.0, p1) in
+    let m : x % 256 ≡ x = grind only (small) in
+    let step : all_of (number 1) (x ∷ xs) ≡ (x % 256) ∷ all_of (number 1) xs = refl in
+    step ∙ ap (λ y. y ∷ all_of (number 1) xs) m ∙ ap (λ l. x ∷ l) (all_of-bytes xs each.1)
+
+pub decode-impl-Decode-for-u8-decode_bytes-returns {𝓁} : needs.decode-impl-Decode-for-u8-decode_bytes-returns-goal {𝓁}
+decode-impl-Decode-for-u8-decode_bytes-returns known =
+    elim known.match-take_bytes.branch [
+      inl way ↦
+        let bytes = way.in-Some.field-0 in
+        let took = known.take_bytes.ensures.found bytes way.in-Some.is in
+        let copy : way.to_vec.result ≡ bytes.now = all_equal same bytes.now way.to_vec.result way.to_vec.ensures.value in
+        let fit = bytes-fit bytes.now way.ranges-bytes.bytes-items in
+        record {
+          found = λ it is.
+            let eq : way.to_vec.result ≡ it = grind_qf only (is, way.value-is) in
+            let now : it ≡ bytes.now = sym eq ∙ copy in
+            ( grind_qf only (now, took.1)
+            , subst (All (λ (x : ℕ). x < 256 ^ 1)) (sym now) fit
+            , grind_qf only (took.0, now, all_of-bytes bytes.now fit) );
+          only = λ it is others rest counted each same.
+            let eq : way.to_vec.result ≡ it = grind_qf only (is, way.value-is) in
+            let both = known.take_bytes.ensures.only bytes way.in-Some.is others rest counted
+              (same ∙ ap (λ l. l ++ rest) (all_of-bytes others each)) in
+            (sym eq ∙ copy ∙ both.0, both.1);
+          missing = λ error is. absurd (grind_qf only (is, way.value-is));
+          skipped = λ is. absurd (grind_qf only (is, way.value-is));
+        }
+    | inr way ↦
+        let short = known.take_bytes.ensures.missing way.in-None.is in
+        record {
+          found = λ it is. absurd (grind_qf only (is, way.value-is));
+          only = λ it is. absurd (grind_qf only (is, way.value-is));
+          missing = λ error is others rest counted each same.
+            let whole : known.args.input.old.now ≡ others ++ rest = same ∙ ap (λ l. l ++ rest) (all_of-bytes others each) in
+            let sizes = length-append others rest in
+            absurd (omega only (short, ap length whole, sizes, counted));
+          skipped = λ is. absurd (grind_qf only (is, way.value-is));
+        }
+    ]
+
+pub encode-impl-Encode-for-u8-encode_items-returns {𝓁} : needs.encode-impl-Encode-for-u8-encode_items-returns-goal {𝓁}
+encode-impl-Encode-for-u8-encode_items-returns known =
+    let items = known.args.items.now in
+    let added = known.extend_from_slice.ensures.value in
+    let copy : added.0 ≡ items = all_equal same items added.0 added.1 in
+    let fit = bytes-fit items known.ranges.items-items in
+    added.2 ∙ ap (λ l. known.args.dest.old ++ l) (copy ∙ sym (all_of-bytes items fit))

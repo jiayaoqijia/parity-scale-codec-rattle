@@ -79,7 +79,7 @@ assert!(Compact::<u32>::decode_all(&mut input).is_err());
 | A compact number is written in its shortest form, and no other form is read | **Proved**, for every number |
 | Nothing reads or writes memory that it shouldn't, and no call panics | **Proved**, for every input |
 | It gives the same results and error messages as the Rust crate, in 43,959 cases | **Tested** |
-| It takes between 0.5 and 90 times as long as the Rust crate, depending on what is read or written. Bytes and numbers in a `Vec` are much slower | **Measured**, on one machine |
+| It takes between 0.5 and 16 times as long as the Rust crate, depending on what is read or written. Other numbers than bytes in a `Vec` are much slower | **Measured**, on one machine |
 
 **Related work.** Neither Rattle's library nor [apenugon/rattle-seeds](https://github.com/apenugon/rattle-seeds/tree/93962b78623c50eece71e7803cc2682968bd0d36)
 has SCALE. [borsh-rattle](https://github.com/jiayaoqijia/borsh-rattle), by the same author, does the same for Borsh,
@@ -285,7 +285,10 @@ size, in the order of checks of the crate, so that each input gets the crate's e
 number or slice could have been in front. [`encode.rt`](parity_scale_codec/src/encode.rt),
 [`decode.rt`](parity_scale_codec/src/decode.rt) and [`compact.rt`](parity_scale_codec/src/compact.rt) have one `impl`
 per type. A number is written with `to_le_bytes`, and read one byte at a time. A `Vec` of numbers first checks that the
-input is long enough for all of them, as the crate does.
+input is long enough for all of them, as the crate does. A `Vec<u8>` is then copied in one go, as in the crate: the trait
+methods `decode_bytes` and `encode_items` read and write all the items of a `Vec`, one at a time unless a type says
+otherwise, and `u8` takes them as one slice. Their contracts are those of the loop, so a `Vec` of any type has the same
+proof.
 
 ## API
 
@@ -313,8 +316,9 @@ input is long enough for all of them, as the crate does.
 ### What differs
 
 - `encode_to` writes to a `Vec<u8>`, and not to any `Output`. `decode` takes a `&mut &[u8]`, and not any `Input`.
-- `Decode` extends `Encode` here, since its contract speaks of the encoding, and has one more method, `number_size`,
-  which tells a `Vec` whether its items are numbers. In the crate the two traits are apart. `DecodeAll` needs an empty
+- `Decode` extends `Encode` here, since its contract speaks of the encoding, and has two more methods: `number_size`,
+  which tells a `Vec` whether its items are numbers, and `decode_bytes`, which reads them all, as the crate's
+  `decode_vec_with_len` does by the type's `TYPE_INFO`. `Encode` has `encode_items` for the same. In the crate the two traits are apart. `DecodeAll` needs an empty
   `impl` for each type, where the crate has one for all.
 - A collection of 2³² items or more is written with its true length, where the crate panics. No such collection is
   read back.
@@ -370,7 +374,7 @@ changed, put in or taken out, or with a byte after them. The texts have letters 
 [quickstart](#quickstart) has the commands.
 
 <details>
-<summary><b>18 planted bugs, and the build refused each</b></summary>
+<summary><b>28 planted bugs, and the build refused each</b></summary>
 
 A contract can be proved and still say too little. As a check on that, these bugs were planted one at a time:
 
@@ -394,6 +398,16 @@ A contract can be proved and still say too little. As a check on that, these bug
 | `decode` for `u8` to `u128` | Halves the number | `returns` |
 | `decode_all` | Allows one byte after the value | `missing`, `found` |
 | `decode` for `String` | Takes one byte fewer when the length is odd | `returns` |
+| `decode_bytes` for `u8` | Takes one byte fewer | A cast, and a step over a value |
+| `decode_bytes` for `u8` | Gives an empty `Vec` when the input is short | `missing` |
+| `decode_bytes` for `u8` | Drops the first byte | An index, and a step over a value |
+| `decode_bytes`, for other types | Refuses every input | `missing` |
+| `decode` for `Vec` | Reads one item more in one go | `returns` |
+| `decode` for `Vec` | Reads half the items in one go | `returns` |
+| `decode` for `Vec` | Gives an empty `Vec` after reading in one go | `returns` |
+| `number_size` for `u8` | Says 2 | `returns` |
+| `encode_items`, for other types | Writes each item twice | The loop's invariant |
+| `encode_to` for `Vec` | Leaves out the items | `returns` |
 
 Some proofs name the steps of the code, so a build also refuses a change there that does no harm. Each bug was
 therefore read against its contract too, and breaks it.
@@ -407,22 +421,24 @@ and the last column lets Rust do that too.
 
 | Case | This port | Rust | Rust, AVX2 |
 |:--|--:|--:|--:|
-| `u64`, `encode` | 17.3 ns | 16.9 ns | 16.8 ns |
-| `u64`, `decode_all` | 2.2 ns | 1.9 ns | 1.9 ns |
-| `Vec<u64>` of 1000, `encode` | 2.92 µs | 0.26 µs | 0.16 µs |
-| `Vec<u64>` of 1000, `decode_all` | 2.26 µs | 0.29 µs | 0.16 µs |
-| `Vec<u8>` of 8 KiB, `encode` | 0.87 µs | 0.17 µs | 0.16 µs |
-| `Vec<u8>` of 8 KiB, `decode_all` | 15.8 µs | 0.18 µs | 0.15 µs |
-| `Vec<String>` of 1000, `encode` | 6.88 µs | 6.82 µs | 8.11 µs |
-| `Vec<String>` of 1000, `decode_all` | 34.0 µs | 68.1 µs | 69.4 µs |
-| `Vec<(u32, Option<i64>)>` of 1000, `encode` | 5.99 µs | 2.88 µs | 2.87 µs |
-| `Vec<(u32, Option<i64>)>` of 1000, `decode_all` | 5.42 µs | 5.30 µs | 5.24 µs |
-| `Vec<Compact<u64>>` of 1000, `encode` | 15.3 µs | 5.81 µs | 6.30 µs |
-| `Vec<Compact<u64>>` of 1000, `decode_all` | 10.5 µs | 11.3 µs | 10.5 µs |
+| `u64`, `encode` | 17.3 ns | 16.6 ns | 16.8 ns |
+| `u64`, `decode_all` | 3.4 ns | 1.9 ns | 1.9 ns |
+| `Vec<u64>` of 1000, `encode` | 2.55 µs | 0.16 µs | 0.16 µs |
+| `Vec<u64>` of 1000, `decode_all` | 2.23 µs | 0.16 µs | 0.16 µs |
+| `Vec<u8>` of 8 KiB, `encode` | 0.25 µs | 0.16 µs | 0.16 µs |
+| `Vec<u8>` of 8 KiB, `decode_all` | 0.14 µs | 0.15 µs | 0.15 µs |
+| `Vec<String>` of 1000, `encode` | 7.42 µs | 6.71 µs | 8.12 µs |
+| `Vec<String>` of 1000, `decode_all` | 34.9 µs | 67.5 µs | 69.3 µs |
+| `Vec<(u32, Option<i64>)>` of 1000, `encode` | 5.89 µs | 2.87 µs | 2.87 µs |
+| `Vec<(u32, Option<i64>)>` of 1000, `decode_all` | 4.74 µs | 5.25 µs | 5.27 µs |
+| `Vec<Compact<u64>>` of 1000, `encode` | 18.8 µs | 5.82 µs | 6.31 µs |
+| `Vec<Compact<u64>>` of 1000, `decode_all` | 11.5 µs | 11.3 µs | 10.4 µs |
 
 The best of three runs, on one x86-64 machine with AVX2, with the commands of the [quickstart](#quickstart). Each run
-checks that each value comes back. The crate copies a `Vec` of numbers as one block of memory. Here each number is
-written and read on its own, through the trait, which is slowest for a `Vec<u8>`: 90 times the crate's time to read.
+checks that each value comes back. The crate copies a `Vec` of numbers as one block of memory. Here only a `Vec<u8>`
+is, and each other number is written and read on its own, through the trait. Between runs of one build, the times of
+one case differ by about 2%. Between builds they differ more: the code before the fast path for `Vec<u8>`, built
+again, took from 1 to 1.8 times as long as it first had.
 
 ## FAQ
 
